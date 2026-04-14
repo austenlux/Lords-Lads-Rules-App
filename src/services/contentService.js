@@ -9,6 +9,7 @@ import {
   EXPANSIONS_URL,
   EXPANSIONS_BASE_URL,
   GITHUB_API_URL,
+  STUMP_URL,
   CACHE_KEYS,
 } from '../constants';
 import { logError, logEvent } from './errorLogger';
@@ -258,14 +259,16 @@ export function parseMarkdownSections(text) {
  * @returns {Promise<{ rulesMarkdown: string|null, expansionTexts: string|null, lastFetchDate: string|null }>}
  */
 export async function getCachedContent() {
-  const [rulesMarkdown, expansionTexts, lastFetchDate, rulesLastSynced, expansionsLastSynced] = await Promise.all([
+  const [rulesMarkdown, expansionTexts, lastFetchDate, rulesLastSynced, expansionsLastSynced, stumpMarkdown, stumpLastSynced] = await Promise.all([
     AsyncStorage.getItem(CACHE_KEYS.RULES_MARKDOWN),
     AsyncStorage.getItem(CACHE_KEYS.EXPANSION_TEXTS),
     AsyncStorage.getItem(CACHE_KEYS.LAST_FETCH_DATE),
     AsyncStorage.getItem(CACHE_KEYS.RULES_LAST_SYNCED),
     AsyncStorage.getItem(CACHE_KEYS.EXPANSIONS_LAST_SYNCED),
+    AsyncStorage.getItem(CACHE_KEYS.STUMP_MARKDOWN),
+    AsyncStorage.getItem(CACHE_KEYS.STUMP_LAST_SYNCED),
   ]);
-  return { rulesMarkdown, expansionTexts, lastFetchDate, rulesLastSynced, expansionsLastSynced };
+  return { rulesMarkdown, expansionTexts, lastFetchDate, rulesLastSynced, expansionsLastSynced, stumpMarkdown, stumpLastSynced };
 }
 
 /**
@@ -372,4 +375,38 @@ export async function saveRulesLastSynced(dateString) {
 
 export async function saveExpansionsLastSynced(dateString) {
   await AsyncStorage.setItem(CACHE_KEYS.EXPANSIONS_LAST_SYNCED, dateString);
+}
+
+/**
+ * Fetch Stump rules README from network, persist to cache.
+ * @returns {Promise<{ success: boolean, rulesText?: string, sections?: Array }>}
+ */
+export async function fetchStumpRules() {
+  logEvent('fetchStumpRules', 'Starting', { url: STUMP_URL });
+  const t0 = Date.now();
+  try {
+    const response = await fetchWithTimeout(STUMP_URL);
+    const elapsed = Date.now() - t0;
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} after ${elapsed}ms`);
+    }
+    const rulesText = await response.text();
+    await AsyncStorage.setItem(CACHE_KEYS.STUMP_MARKDOWN, rulesText);
+    const sections = parseMarkdownSections(rulesText);
+    logEvent('fetchStumpRules', 'Fetch successful', { url: STUMP_URL, elapsedMs: elapsed });
+    return { success: true, rulesText, sections };
+  } catch (err) {
+    const elapsed = Date.now() - t0;
+    console.error('Error fetching Stump rules:', err);
+    logError('fetchStumpRules', err, {
+      url: STUMP_URL,
+      errorName: err?.name,
+      elapsedMs: elapsed,
+    });
+    return { success: false };
+  }
+}
+
+export async function saveStumpLastSynced(dateString) {
+  await AsyncStorage.setItem(CACHE_KEYS.STUMP_LAST_SYNCED, dateString);
 }
