@@ -2,16 +2,18 @@
  * Hook that owns all content/sections state, cache fetch, search, and section navigation.
  * Returns state, refs, handlers, and renderSection for use by App.
  */
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   getCachedContent,
   fetchRules,
   fetchExpansions as fetchExpansionsFromService,
+  fetchStumpRules,
   saveLastFetchDate,
   saveRulesLastSynced,
   saveExpansionsLastSynced,
+  saveStumpLastSynced,
   buildExpansionSections,
   parseMarkdownSections,
 } from '../services/contentService';
@@ -111,9 +113,13 @@ export function useContent(styles, markdownStyles) {
   const [originalExpansionSections, setOriginalExpansionSections] = useState([]);
   const [originalSections, setOriginalSections] = useState([]);
   const [sections, setSections] = useState([]);
+  const [stumpContent, setStumpContent] = useState('');
+  const [stumpSections, setStumpSections] = useState([]);
+  const [originalStumpSections, setOriginalStumpSections] = useState([]);
+  const [stumpLastSynced, setStumpLastSynced] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
-  const [activeTab, setActiveTab] = useState('rules');
+  const [activeTab, setActiveTab] = useState('stump');
   const [lastFetchDate, setLastFetchDate] = useState(null);
   const [rulesLastSynced, setRulesLastSynced] = useState(null);
   const [expansionsLastSynced, setExpansionsLastSynced] = useState(null);
@@ -121,10 +127,18 @@ export function useContent(styles, markdownStyles) {
 
   const rulesScrollViewRef = useRef(null);
   const expansionsScrollViewRef = useRef(null);
-  const scrollYByTab = useRef({ rules: 0, expansions: 0 });
+  const stumpScrollViewRef = useRef(null);
+  const scrollYByTab = useRef({ stump: 0, lordsandlads: 0 });
   const prevSearchQueryLen = useRef(0);
   const sectionRefs = useRef({});
   const searchInputRef = useRef(null);
+
+  const stumpEmpty = !stumpSections.length && !loading;
+
+  const lnlCombinedSections = useMemo(() => {
+    if (sections.length === 0 && expansionSections.length === 0) return [];
+    return [...sections, { isDivider: true }, ...expansionSections];
+  }, [sections, expansionSections]);
 
   const loadCachedContent = async () => {
     try {
@@ -135,10 +149,11 @@ export function useContent(styles, markdownStyles) {
       const expandRulesDefault = expandRules === 'true';
       const expandExpansionsDefault = expandExpansions === 'true';
 
-      const { rulesMarkdown, expansionTexts, lastFetchDate: cachedDate, rulesLastSynced: cachedRules, expansionsLastSynced: cachedExpansions } = await getCachedContent();
+      const { rulesMarkdown, expansionTexts, lastFetchDate: cachedDate, rulesLastSynced: cachedRules, expansionsLastSynced: cachedExpansions, stumpMarkdown, stumpLastSynced: cachedStump } = await getCachedContent();
       if (cachedDate) setLastFetchDate(cachedDate);
       if (cachedRules) setRulesLastSynced(cachedRules);
       if (cachedExpansions) setExpansionsLastSynced(cachedExpansions);
+      if (cachedStump) setStumpLastSynced(cachedStump);
       let hasCachedData = false;
       if (rulesMarkdown) {
         setContent(rulesMarkdown);
@@ -161,6 +176,13 @@ export function useContent(styles, markdownStyles) {
           hasCachedData = true;
         }
       }
+      if (stumpMarkdown) {
+        setStumpContent(stumpMarkdown);
+        const parsed = parseMarkdownSections(stumpMarkdown);
+        setOriginalStumpSections(parsed);
+        setStumpSections(parsed);
+        hasCachedData = true;
+      }
       return hasCachedData;
     } catch (err) {
       console.error('Error loading cached content:', err);
@@ -179,6 +201,15 @@ export function useContent(styles, markdownStyles) {
     return true;
   };
 
+  const fetchStump = async () => {
+    const result = await fetchStumpRules();
+    if (!result.success || !result.rulesText) return false;
+    setStumpContent(result.rulesText);
+    setOriginalStumpSections(result.sections);
+    setStumpSections(result.sections);
+    return true;
+  };
+
   const fetchExpansions = async () => {
     const result = await fetchExpansionsFromService();
     if (!result.success || result.sections == null) {
@@ -194,10 +225,10 @@ export function useContent(styles, markdownStyles) {
     return true;
   };
 
-  /** Refetch both rules and expansions (e.g. from empty-state Retry or manual Refresh).
-   *  Returns true if at least one fetch succeeded, false if both failed. */
+  /** Refetch all content (e.g. from empty-state Retry or manual Refresh).
+   *  Returns true if at least one fetch succeeded, false if all failed. */
   const retryFetchContent = async () => {
-    const [rulesOk, expansionsOk] = await Promise.all([fetchReadme(), fetchExpansions()]);
+    const [rulesOk, expansionsOk, stumpOk] = await Promise.all([fetchReadme(), fetchExpansions(), fetchStump()]);
     const now = new Date().toLocaleString();
     if (rulesOk) {
       setRulesLastSynced(now);
@@ -207,11 +238,15 @@ export function useContent(styles, markdownStyles) {
       setExpansionsLastSynced(now);
       await saveExpansionsLastSynced(now);
     }
-    if (rulesOk || expansionsOk) {
+    if (stumpOk) {
+      setStumpLastSynced(now);
+      await saveStumpLastSynced(now);
+    }
+    if (rulesOk || expansionsOk || stumpOk) {
       setLastFetchDate(now);
       await saveLastFetchDate(now);
     }
-    return rulesOk || expansionsOk;
+    return rulesOk || expansionsOk || stumpOk;
   };
 
   useEffect(() => {
@@ -229,7 +264,7 @@ export function useContent(styles, markdownStyles) {
     return () => cancelAnimationFrame(raf);
   }, [showSearch]);
 
-  // When search is cleared (user tapped X), restore both tabs to full content (with expand preference).
+  // When search is cleared (user tapped X), restore all tabs to full content (with expand preference).
   useEffect(() => {
     const queryLen = searchQuery?.length ?? 0;
     const hadSearch = prevSearchQueryLen.current >= 2;
@@ -246,16 +281,24 @@ export function useContent(styles, markdownStyles) {
       if (originalExpansionSections.length > 0) {
         setExpansionSections(applyExpandPreference(JSON.parse(JSON.stringify(originalExpansionSections)), expandExpansions === 'true'));
       }
+      if (originalStumpSections.length > 0) {
+        setStumpSections(JSON.parse(JSON.stringify(originalStumpSections)));
+      }
     };
     apply();
   }, [searchQuery]);
 
   useEffect(() => {
     if (searchQuery && searchQuery.length >= 2) {
-      if (activeTab === 'rules' && originalSections.length > 0) {
-        setSections(filterSectionsBySearch(JSON.parse(JSON.stringify(originalSections)), searchQuery));
-      } else if (activeTab === 'expansions' && originalExpansionSections.length > 0) {
-        setExpansionSections(filterSectionsBySearch(JSON.parse(JSON.stringify(originalExpansionSections)), searchQuery));
+      if (activeTab === 'stump' && originalStumpSections.length > 0) {
+        setStumpSections(filterSectionsBySearch(JSON.parse(JSON.stringify(originalStumpSections)), searchQuery));
+      } else if (activeTab === 'lordsandlads') {
+        if (originalSections.length > 0) {
+          setSections(filterSectionsBySearch(JSON.parse(JSON.stringify(originalSections)), searchQuery));
+        }
+        if (originalExpansionSections.length > 0) {
+          setExpansionSections(filterSectionsBySearch(JSON.parse(JSON.stringify(originalExpansionSections)), searchQuery));
+        }
       }
     }
   }, [activeTab, searchQuery]);
@@ -270,7 +313,7 @@ export function useContent(styles, markdownStyles) {
   }, [expansionSections, searchQuery, originalExpansionSections.length]);
 
   useEffect(() => {
-    if (activeTab !== 'expansions') return;
+    if (activeTab !== 'lordsandlads') return;
     if (expansionSections.length === 0 && (!searchQuery || searchQuery.length < 2)) {
       if (originalExpansionSections.length > 0) {
         (async () => {
@@ -287,7 +330,7 @@ export function useContent(styles, markdownStyles) {
     const init = async () => {
       const hasCachedData = await loadCachedContent();
       if (hasCachedData) setLoading(false);
-      const [rulesOk, expansionsOk] = await Promise.all([fetchReadme(), fetchExpansions()]);
+      const [rulesOk, expansionsOk, stumpOk] = await Promise.all([fetchReadme(), fetchExpansions(), fetchStump()]);
       const now = new Date().toLocaleString();
       if (rulesOk) {
         setRulesLastSynced(now);
@@ -297,7 +340,11 @@ export function useContent(styles, markdownStyles) {
         setExpansionsLastSynced(now);
         await saveExpansionsLastSynced(now);
       }
-      if (rulesOk || expansionsOk) {
+      if (stumpOk) {
+        setStumpLastSynced(now);
+        await saveStumpLastSynced(now);
+      }
+      if (rulesOk || expansionsOk || stumpOk) {
         setLastFetchDate(now);
         await saveLastFetchDate(now);
       }
@@ -357,7 +404,7 @@ export function useContent(styles, markdownStyles) {
       return next;
     });
 
-    const scrollRef = activeTab === 'rules' ? rulesScrollViewRef : expansionsScrollViewRef;
+    const scrollRef = activeTab === 'stump' ? stumpScrollViewRef : rulesScrollViewRef;
     setTimeout(() => {
       if (!actualTitle) return;
       const ref = sectionRefs.current[actualTitle];
@@ -367,32 +414,39 @@ export function useContent(styles, markdownStyles) {
         }, () => {});
       }
     }, 100);
-  }, [sections, activeTab, rulesScrollViewRef, expansionsScrollViewRef]);
+  }, [sections, activeTab, rulesScrollViewRef, stumpScrollViewRef]);
 
   // State setters from useState are stable references — empty deps is correct.
   const toggleSection = useCallback(makeToggle(setSections), []);
   const toggleExpansionSection = useCallback(makeToggle(setExpansionSections), []);
+  const toggleStumpSection = useCallback(makeToggle(setStumpSections), []);
 
   const handleSearchQueryChange = useCallback((newQuery) => {
     setSearchQuery(newQuery);
     const normalized = normalizeSearchQuery(newQuery);
     if (normalized.length >= 2) {
-      if (activeTab === 'rules') {
+      if (activeTab === 'stump') {
+        setStumpSections(filterSectionsBySearch(JSON.parse(JSON.stringify(originalStumpSections)), normalized));
+      } else if (activeTab === 'lordsandlads') {
         setSections(filterSectionsBySearch(JSON.parse(JSON.stringify(originalSections)), normalized));
-      } else if (activeTab === 'expansions') {
         setExpansionSections(filterSectionsBySearch(JSON.parse(JSON.stringify(originalExpansionSections)), normalized));
       }
     } else if (searchQuery && normalizeSearchQuery(searchQuery).length >= 2) {
-      if (activeTab === 'rules') setSections(JSON.parse(JSON.stringify(originalSections)));
-      else if (activeTab === 'expansions') setExpansionSections(JSON.parse(JSON.stringify(originalExpansionSections)));
+      if (activeTab === 'stump') setStumpSections(JSON.parse(JSON.stringify(originalStumpSections)));
+      else if (activeTab === 'lordsandlads') {
+        setSections(JSON.parse(JSON.stringify(originalSections)));
+        setExpansionSections(JSON.parse(JSON.stringify(originalExpansionSections)));
+      }
     }
-  }, [searchQuery, activeTab, originalSections, originalExpansionSections]);
+  }, [searchQuery, activeTab, originalSections, originalExpansionSections, originalStumpSections]);
 
   const toggleSearchBar = useCallback(() => {
     if (showSearch && searchQuery?.length >= 2) {
       setSearchQuery('');
-      if (activeTab === 'rules') setSections(JSON.parse(JSON.stringify(originalSections)));
-      else if (activeTab === 'expansions') {
+      if (activeTab === 'stump') {
+        setStumpSections(JSON.parse(JSON.stringify(originalStumpSections)));
+      } else if (activeTab === 'lordsandlads') {
+        setSections(JSON.parse(JSON.stringify(originalSections)));
         if (originalExpansionSections.length > 0) {
           setExpansionSections(JSON.parse(JSON.stringify(originalExpansionSections)));
         } else {
@@ -401,9 +455,15 @@ export function useContent(styles, markdownStyles) {
       }
     }
     setShowSearch((s) => !s);
-  }, [showSearch, searchQuery, activeTab, originalSections, originalExpansionSections, fetchExpansions]);
+  }, [showSearch, searchQuery, activeTab, originalSections, originalExpansionSections, originalStumpSections, fetchExpansions]);
 
-  const renderSection = useCallback((section, index, parentPath = []) => {
+  const getToggleForTab = useCallback((overrideToggle) => {
+    if (overrideToggle) return overrideToggle;
+    if (activeTab === 'stump') return toggleStumpSection;
+    return toggleSection;
+  }, [activeTab, toggleStumpSection, toggleSection]);
+
+  const renderSection = useCallback((section, index, parentPath = [], overrideToggle) => {
     const path = [...parentPath, index];
     if (section.isTitle) {
       return (
@@ -428,7 +488,7 @@ export function useContent(styles, markdownStyles) {
         <Section
           {...section}
           path={path}
-          onPress={activeTab === 'expansions' ? toggleExpansionSection : toggleSection}
+          onPress={getToggleForTab(overrideToggle)}
           onNavigate={collapseAllAndExpandSection}
           sectionRefs={sectionRefs.current}
           searchQuery={searchQuery}
@@ -437,7 +497,7 @@ export function useContent(styles, markdownStyles) {
         />
       </View>
     );
-  }, [searchQuery, activeTab, styles, markdownStyles, toggleSection, toggleExpansionSection, collapseAllAndExpandSection]);
+  }, [searchQuery, styles, markdownStyles, getToggleForTab, collapseAllAndExpandSection]);
 
   const saveScrollY = (tab) => (e) => {
     scrollYByTab.current[tab] = e.nativeEvent.contentOffset.y;
@@ -445,7 +505,7 @@ export function useContent(styles, markdownStyles) {
 
   useEffect(() => {
     const y = scrollYByTab.current[activeTab];
-    const ref = activeTab === 'rules' ? rulesScrollViewRef : activeTab === 'expansions' ? expansionsScrollViewRef : null;
+    const ref = activeTab === 'stump' ? stumpScrollViewRef : activeTab === 'lordsandlads' ? rulesScrollViewRef : null;
     if (ref?.current != null && typeof y === 'number') {
       const id = requestAnimationFrame(() => {
         ref.current?.scrollTo({ y, animated: false });
@@ -462,6 +522,11 @@ export function useContent(styles, markdownStyles) {
     originalExpansionSections,
     originalSections,
     sections,
+    stumpContent,
+    stumpSections,
+    stumpEmpty,
+    stumpLastSynced,
+    lnlCombinedSections,
     searchQuery,
     showSearch,
     activeTab,
@@ -473,14 +538,16 @@ export function useContent(styles, markdownStyles) {
     expansionsEmpty: originalExpansionSections.length === 0,
     expansionsRateLimited,
     retryFetchContent,
-    scrollViewRef: activeTab === 'rules' ? rulesScrollViewRef : expansionsScrollViewRef,
+    scrollViewRef: activeTab === 'stump' ? stumpScrollViewRef : rulesScrollViewRef,
     rulesScrollViewRef,
     expansionsScrollViewRef,
+    stumpScrollViewRef,
     saveScrollY,
     sectionRefs,
     searchInputRef,
     fetchExpansions,
     filterSectionsBySearch,
+    toggleExpansionSection,
     handleSearchQueryChange,
     toggleSearchBar,
     renderSection,
