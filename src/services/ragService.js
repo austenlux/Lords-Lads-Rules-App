@@ -153,18 +153,20 @@ function extractPhaseKeyword(sectionName) {
 // ── BM25 Index ───────────────────────────────────────────────────────────────
 
 /**
- * Build an in-memory BM25 search index from rules and expansions markdown.
+ * Build an in-memory BM25 search index from rules, expansions, and stump markdown.
  *
  * @param {string} rulesMarkdown      Raw rules markdown.
  * @param {string} expansionsMarkdown Raw expansions markdown.
+ * @param {string} [stumpMarkdown]    Raw stump rules markdown (optional).
  * @returns {{ chunks: Array, idf: Map, avgDl: number, chunkTokens: Array, totalChunks: number }}
  */
-export function buildIndex(rulesMarkdown, expansionsMarkdown) {
+export function buildIndex(rulesMarkdown, expansionsMarkdown, stumpMarkdown) {
   const t0 = Date.now();
 
+  const stumpChunks = chunkMarkdown(stumpMarkdown, 'stump');
   const rulesChunks = chunkMarkdown(rulesMarkdown, 'rules');
   const expansionsChunks = chunkMarkdown(expansionsMarkdown, 'expansions');
-  const chunks = [...rulesChunks, ...expansionsChunks];
+  const chunks = [...stumpChunks, ...rulesChunks, ...expansionsChunks];
 
   if (chunks.length === 0) {
     logEvent(LOG_SOURCE, 'Index built with 0 chunks (no content)');
