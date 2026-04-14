@@ -265,7 +265,7 @@ const createStyles = (ACCENT_COLOR, ACCENT_GLOW) => StyleSheet.create({
     backgroundColor: ACCENT_COLOR,
     borderRadius: 12,
     paddingVertical: 4,
-    paddingHorizontal: 10,
+    paddingHorizontal: 6,
   },
   tabIconContainer: {
     width: 40,
