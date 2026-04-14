@@ -215,6 +215,7 @@ const vaReadinessStyles = RNStyleSheet.create({
 });
 
 const RULEBOOK_REPO_URL = 'https://github.com/seanKenkeremath/lords-and-lads';
+const STUMP_RULEBOOK_URL = 'https://github.com/austenlux/Stump';
 const APP_REPO_URL = 'https://github.com/austenlux/Lords-Lads-Rules-App';
 const REDDIT_URL = 'https://www.reddit.com/r/stump';
 
@@ -247,6 +248,7 @@ export default function MoreScreen({
   ragChunkCount = 0,
   cloudLlmStatus = {},
   geminiUsageStats,
+  stumpLastSynced,
   onRefreshContent,
 }) {
   const [releaseNotes, setReleaseNotes] = useState([]);
@@ -1048,9 +1050,22 @@ export default function MoreScreen({
             styles={styles}
             style={styles.moreSectionWrapper}
           >
-            {/* ── Official Rulebook card (includes Rules last synced) ── */}
+            {/* ── Stump Rulebook card ── */}
             <View style={styles.versionContainer}>
-              <CardIconTitle icon={<GithubIcon fill="#E1E1E1" />} title="Official Rulebook" styles={styles} />
+              <CardIconTitle icon={<GithubIcon fill="#E1E1E1" />} title="Stump Rulebook" styles={styles} />
+              <Text style={[styles.moreTimestamp, { marginTop: 4, marginBottom: 12 }, bodyFontStyle]}>
+                Official Stump game rules on GitHub
+              </Text>
+              <Pressable onPress={() => Linking.openURL(STUMP_RULEBOOK_URL)} style={{ marginBottom: 12 }}>
+                <Text style={[styles.infoLink, bodyFontStyle]}>{STUMP_RULEBOOK_URL}</Text>
+              </Pressable>
+              <CardIconTitle icon={<SyncedIcon fill="#26C6DA" />} title="Rules Last Synced" styles={styles} />
+              <Text style={[styles.moreTimestamp, { marginTop: 4, marginBottom: 12 }, bodyFontStyle]}>{stumpLastSynced || 'Never'}</Text>
+            </View>
+
+            {/* ── Lords & Lads Rulebook card ── */}
+            <View style={styles.versionContainer}>
+              <CardIconTitle icon={<GithubIcon fill="#E1E1E1" />} title="Lords & Lads Rulebook" styles={styles} />
               <Pressable onPress={() => Linking.openURL(RULEBOOK_REPO_URL)} style={{ marginTop: 6, marginBottom: 12 }}>
                 <Text style={[styles.infoLink, bodyFontStyle]}>{RULEBOOK_REPO_URL}</Text>
               </Pressable>
