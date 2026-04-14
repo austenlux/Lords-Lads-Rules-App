@@ -16,7 +16,7 @@ import {
 import PagerView from 'react-native-pager-view';
 import { scaleFontSize } from './src/utils/scaleFontSize';
 import RulesIcon from './assets/icons/rules.svg';
-import ExpansionsIcon from './assets/icons/expansions.svg';
+import CrownIcon from './assets/icons/crown.svg';
 import ToolsIcon from './assets/icons/tools.svg';
 import AboutIcon from './assets/icons/about.svg';
 import SearchIcon from './assets/icons/search.svg';
@@ -25,7 +25,7 @@ import { ThemeProvider, useTheme } from './src/context/ThemeContext';
 import { useContent } from './src/hooks/useContent';
 import { useGameAssistant } from './src/hooks/useGameAssistant';
 import { ContentScreen, MoreScreen, ToolsScreen } from './src/screens';
-import { VoiceAssistantFAB, VoiceAssistantModal } from './src/components';
+import { VoiceAssistantFAB, VoiceAssistantModal, ExpansionDivider } from './src/components';
 import { useSafeAreaInsets, SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { buildIndex } from './src/services/ragService';
@@ -46,10 +46,10 @@ const BG_LOGO_IOS = { uri: 'BgLogo' };
 const BG_LOGO_ANDROID = require('./assets/logo_dark_greyscale.png');
 
 const TAB_CONFIG = {
-  rules: { Icon: RulesIcon, label: 'Rules' },
-  expansions: { Icon: ExpansionsIcon, label: 'Expansions' },
-  tools: { Icon: ToolsIcon, label: 'Tools' },
-  more: { Icon: AboutIcon, label: 'More' },
+  stump:        { Icon: RulesIcon,  label: 'Stump' },
+  lordsandlads: { Icon: CrownIcon,  label: 'L&L' },
+  tools:        { Icon: ToolsIcon,  label: 'Tools' },
+  more:         { Icon: AboutIcon,   label: 'More' },
 };
 
 /** Tab bar height; used for explicit PagerView height on iOS to fix child layout. */
@@ -142,6 +142,11 @@ function AppContent() {
     expansionsContent,
     expansionSections,
     sections,
+    stumpContent,
+    stumpSections,
+    stumpEmpty,
+    stumpLastSynced,
+    lnlCombinedSections,
     searchQuery,
     showSearch,
     activeTab,
@@ -155,6 +160,7 @@ function AppContent() {
     retryFetchContent,
     rulesScrollViewRef,
     expansionsScrollViewRef,
+    stumpScrollViewRef,
     saveScrollY,
     searchInputRef,
     handleSearchQueryChange,
@@ -162,7 +168,7 @@ function AppContent() {
     renderSection,
   } = useContent(styles, markdownStyles);
 
-  const tabs = useMemo(() => ['rules', 'expansions', 'tools', 'more'], []);
+  const tabs = useMemo(() => ['stump', 'lordsandlads', 'tools', 'more'], []);
   const tabToIndex = useCallback((tab) => tabs.indexOf(tab), [tabs]);
 
   // ── RAG index ───────────────────────────────────────────────────────────
@@ -171,14 +177,15 @@ function AppContent() {
   const ragIndexRef = useRef(null);
 
   useEffect(() => {
-    if (!content && !expansionsContent) return;
-    const index = buildIndex(content || '', expansionsContent || '');
+    if (!content && !expansionsContent && !stumpContent) return;
+    const index = buildIndex(content || '', expansionsContent || '', stumpContent || '');
     index.rawRules = content || '';
     index.rawExpansions = expansionsContent || '';
+    index.rawStump = stumpContent || '';
     ragIndexRef.current = index;
     setRagChunkCount(index.totalChunks);
     setRagIndexReady(index.totalChunks > 0);
-  }, [content, expansionsContent]);
+  }, [content, expansionsContent, stumpContent]);
 
   // Keep askTheRulesRef current so the auto-continue timeout always calls
   // the latest version regardless of when the 600ms delay resolves.
@@ -235,44 +242,49 @@ function AppContent() {
   /** iOS only: fixed height for search header (fits both icon and expanded bar; no jump on toggle). */
   const IOS_HEADER_BAR_HEIGHT = 72;
 
+  const lnlRenderSection = useCallback((section, index, parentPath, overrideToggle) => {
+    if (section.isDivider) return <ExpansionDivider key={`divider-${index}`} />;
+    return renderSection(section, index, parentPath, overrideToggle);
+  }, [renderSection]);
+
   const renderPage = (tab) => {
     const contentHeight = Platform.OS === 'ios' ? effectivePageHeight : undefined;
-    if (tab === 'rules') {
+    if (tab === 'stump') {
       return (
         <ContentScreen
-          key="rules"
-          sections={sections}
+          key="stump"
+          sections={stumpSections}
           searchQuery={searchQuery}
           renderSection={renderSection}
-          scrollViewRef={rulesScrollViewRef}
-          onScroll={saveScrollY('rules')}
+          scrollViewRef={stumpScrollViewRef}
+          onScroll={saveScrollY('stump')}
           styles={styles}
           contentHeight={contentHeight}
           contentPaddingTop={isIOS ? insets.top + IOS_HEADER_BAR_HEIGHT : undefined}
-          isEmptyState={rulesEmpty}
+          isEmptyState={stumpEmpty}
           isLoading={loading}
           onRetry={retryFetchContent}
-          emptyStateContentLabel="rules"
+          emptyStateContentLabel="Stump rules"
         />
       );
     }
-    if (tab === 'expansions') {
+    if (tab === 'lordsandlads') {
       return (
         <ContentScreen
-          key="expansions"
-          sections={expansionSections}
+          key="lordsandlads"
+          sections={lnlCombinedSections}
           searchQuery={searchQuery}
-          renderSection={renderSection}
-          scrollViewRef={expansionsScrollViewRef}
-          onScroll={saveScrollY('expansions')}
+          renderSection={lnlRenderSection}
+          scrollViewRef={rulesScrollViewRef}
+          onScroll={saveScrollY('lordsandlads')}
           styles={styles}
           contentHeight={contentHeight}
           contentPaddingTop={isIOS ? insets.top + IOS_HEADER_BAR_HEIGHT : undefined}
-          isEmptyState={expansionsEmpty}
+          isEmptyState={rulesEmpty && expansionsEmpty}
           isLoading={loading}
           rateLimited={expansionsRateLimited}
           onRetry={retryFetchContent}
-          emptyStateContentLabel="expansions"
+          emptyStateContentLabel="Lords & Lads rules"
         />
       );
     }
@@ -285,6 +297,7 @@ function AppContent() {
         lastFetchDate={lastFetchDate}
         rulesLastSynced={rulesLastSynced}
         expansionsLastSynced={expansionsLastSynced}
+        stumpLastSynced={stumpLastSynced}
         styles={styles}
         contentHeight={contentHeight}
         contentPaddingTop={isIOS ? insets.top + IOS_HEADER_BAR_HEIGHT : undefined}
@@ -313,7 +326,7 @@ function AppContent() {
         <View
           style={[
             styles.globalSearchHeader,
-            (activeTab === 'tools' || activeTab === 'more' || (rulesEmpty && expansionsEmpty)) && { opacity: 0, pointerEvents: 'none' },
+            (activeTab === 'tools' || activeTab === 'more' || (stumpEmpty && rulesEmpty && expansionsEmpty)) && { opacity: 0, pointerEvents: 'none' },
             isIOS && { paddingTop: insets.top + 10, minHeight: insets.top + IOS_HEADER_BAR_HEIGHT, height: insets.top + IOS_HEADER_BAR_HEIGHT },
           ]}
         >
@@ -329,7 +342,7 @@ function AppContent() {
               <TextInput
                 ref={searchInputRef}
                 style={[styles.searchInput, bodyFontStyle]}
-                placeholder={activeTab === 'rules' ? 'Search rules...' : activeTab === 'expansions' ? 'Search expansions...' : 'Search...'}
+                placeholder={activeTab === 'stump' ? 'Search Stump rules...' : activeTab === 'lordsandlads' ? 'Search Lords & Lads...' : 'Search...'}
                 placeholderTextColor="#888"
                 value={searchQuery}
                 onChangeText={handleSearchQueryChange}
