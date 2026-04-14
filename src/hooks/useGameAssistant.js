@@ -479,13 +479,14 @@ export function useGameAssistant() {
           try {
             const rawRules = ragIndex?.rawRules || '';
             const rawExpansions = ragIndex?.rawExpansions || '';
-            const totalChars = rawRules.length + rawExpansions.length;
+            const rawStump = ragIndex?.rawStump || '';
+            const totalChars = rawRules.length + rawExpansions.length + rawStump.length;
 
             logEvent('Voice', `Gemini API call started (full context: ${totalChars} chars)`);
             const geminiT0 = Date.now();
 
             native.playThinkingSound();
-            const geminiPrompt = buildGeminiFullContextPrompt(rawRules, rawExpansions, historySnapshot, spokenQuestion);
+            const geminiPrompt = buildGeminiFullContextPrompt(rawRules, rawExpansions, rawStump, historySnapshot, spokenQuestion);
             const geminiResponse = await askGemini(geminiPrompt);
             native.stopThinkingSound();
             const geminiElapsed = Date.now() - geminiT0;
