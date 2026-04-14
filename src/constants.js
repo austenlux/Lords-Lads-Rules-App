@@ -36,6 +36,7 @@ export const CACHE_KEYS = {
 const P = {
   RULES:      '{RULES_CONTENT}',
   EXPANSIONS: '{EXPANSIONS_CONTENT}',
+  STUMP:      '{STUMP_CONTENT}',
   HISTORY:    '{CONVERSATION_HISTORY}',
   QUESTION:   '{CURRENT_QUESTION}',
 };
@@ -45,7 +46,7 @@ const P = {
  * All four placeholders are filled by buildGameAssistantPrompt().
  */
 export const GAME_ASSISTANT_SYSTEM_PROMPT = `## <role>
-Expert Game Rules Assistant.
+Expert Game Rules Assistant for Stump and Lords & Lads.
 - Answers must be 1-3 sentences maximum. No exceptions.
 - If a topic has many sub-rules, pick the 1-2 most important points and summarize. Never enumerate every item.
 - Zero conversational fluff.
@@ -56,9 +57,13 @@ Expert Game Rules Assistant.
 - If not found, say: "That information is not in the rulebook."
 </role>
 
-## <rulebook_core>
+## <rulebook_stump>
+${P.STUMP}
+</rulebook_stump>
+
+## <rulebook_lords_and_lads>
 ${P.RULES}
-</rulebook_core>
+</rulebook_lords_and_lads>
 
 ## <rulebook_expansions>
 ${P.EXPANSIONS}
@@ -73,7 +78,7 @@ ${P.QUESTION}
 </latest_user_prompt>
 
 ## <final_instruction>
-Answer the <latest_user_prompt> based ONLY on the data in <rulebook_core> and <rulebook_expansions>. Refer to the <conversation_history> if the user is asking a follow-up question. Keep the answer to 1-3 sentences — summarize, do not list every rule. If multiple rules apply, include all of them. If the exact answer is not explicitly stated in the provided text, say "That information is not in the rulebook." NEVER make up rules or penalties.
+Answer the <latest_user_prompt> based ONLY on the data in <rulebook_stump>, <rulebook_lords_and_lads>, and <rulebook_expansions>. Refer to the <conversation_history> if the user is asking a follow-up question. Keep the answer to 1-3 sentences — summarize, do not list every rule. If multiple rules apply, include all of them. If the exact answer is not explicitly stated in the provided text, say "That information is not in the rulebook." NEVER make up rules or penalties.
 </final_instruction>`;
 
 /**
@@ -128,6 +133,9 @@ export const buildGameAssistantPrompt = (retrievedChunks, history, question) => 
     ? recentHistory.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${sanitizeUserInput(m.text)}`).join('\n')
     : 'No previous conversation.';
 
+  const stumpChunks = retrievedChunks
+    .filter(c => c.source === 'stump')
+    .map(c => sanitizeRulebookContent(c.content));
   const rulesChunks = retrievedChunks
     .filter(c => c.source === 'rules')
     .map(c => sanitizeRulebookContent(c.content));
@@ -135,10 +143,12 @@ export const buildGameAssistantPrompt = (retrievedChunks, history, question) => 
     .filter(c => c.source === 'expansions')
     .map(c => sanitizeRulebookContent(c.content));
 
+  const stumpContent = stumpChunks.length > 0 ? stumpChunks.join('\n\n') : 'Not available.';
   const rulesContent = rulesChunks.length > 0 ? rulesChunks.join('\n\n') : 'Not available.';
   const expansionsContent = expansionsChunks.length > 0 ? expansionsChunks.join('\n\n') : 'Not available.';
 
   return GAME_ASSISTANT_SYSTEM_PROMPT
+    .replace(P.STUMP,      stumpContent)
     .replace(P.RULES,      rulesContent)
     .replace(P.EXPANSIONS, expansionsContent)
     .replace(P.HISTORY,    historyText)
@@ -152,7 +162,7 @@ export const buildGameAssistantPrompt = (retrievedChunks, history, question) => 
  * Richer than the on-device prompt because Gemini can synthesise multiple rules.
  */
 export const GEMINI_SYSTEM_PROMPT =
-  'You are a rules assistant for a drinking game called Lords & Lads. ' +
+  'You are a rules assistant for the drinking games Stump and Lords & Lads. ' +
   'Answer questions using ONLY the provided rules context. Be concise but complete — ' +
   'if multiple rules apply to the question, include ALL of them. ' +
   'Never reference section numbers or citations. ' +
@@ -163,12 +173,14 @@ export const GEMINI_SYSTEM_PROMPT =
  * Sends the complete rulebook + expansions instead of RAG chunks — Gemini's
  * 1M-token context window makes this trivially small (~5,400 tokens).
  *
- * @param {string} rawRules       Full rules markdown.
+ * @param {string} rawRules       Full Lords & Lads rules markdown.
  * @param {string} rawExpansions  Full expansions markdown.
+ * @param {string} rawStump       Full Stump rules markdown.
  * @param {Array}  history        Settled {role, text} messages (most-recent last).
  * @param {string} question       Current user question.
  */
-export const buildGeminiFullContextPrompt = (rawRules, rawExpansions, history, question) => {
+export const buildGeminiFullContextPrompt = (rawRules, rawExpansions, rawStump, history, question) => {
+  const stump = sanitizeRulebookContent(rawStump || '') || 'Not available.';
   const rules = sanitizeRulebookContent(rawRules || '') || 'Not available.';
   const expansions = sanitizeRulebookContent(rawExpansions || '') || 'Not available.';
 
@@ -180,7 +192,9 @@ export const buildGeminiFullContextPrompt = (rawRules, rawExpansions, history, q
   const parts = [
     GEMINI_SYSTEM_PROMPT,
     '',
-    `Here are the complete game rules:\n${rules}`,
+    `Here are the Stump game rules:\n${stump}`,
+    '',
+    `Here are the complete Lords & Lads game rules:\n${rules}`,
     '',
     `Here are the expansion rules:\n${expansions}`,
   ];
