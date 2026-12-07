@@ -70,7 +70,8 @@ Do things.`;
 
   it('system prompt template contains required sections', () => {
     expect(GAME_ASSISTANT_SYSTEM_PROMPT).toContain('<role>');
-    expect(GAME_ASSISTANT_SYSTEM_PROMPT).toContain('<rulebook_core>');
+    expect(GAME_ASSISTANT_SYSTEM_PROMPT).toContain('<rulebook_stump>');
+    expect(GAME_ASSISTANT_SYSTEM_PROMPT).toContain('<rulebook_lords_and_lads>');
     expect(GAME_ASSISTANT_SYSTEM_PROMPT).toContain('<rulebook_expansions>');
     expect(GAME_ASSISTANT_SYSTEM_PROMPT).toContain('<conversation_history>');
     expect(GAME_ASSISTANT_SYSTEM_PROMPT).toContain('<latest_user_prompt>');

@@ -4,7 +4,7 @@ Read this file before starting any work. It describes the current state of the p
 
 ## Product Overview
 
-A mobile companion app for the "Lords and Lads" tabletop game. Displays game rules and expansion content (fetched from GitHub as Markdown), includes game-specific tools (calculators), and features an on-device AI voice assistant powered by Gemini Nano that answers questions about the rules.
+A mobile companion app for the "Lords and Lads" tabletop game. Displays game rules and expansion content (fetched from GitHub as Markdown), includes game-specific tools (calculators), and features an AI voice/chat assistant that answers questions about the rules. It uses cloud Gemini when online and falls back to an on-device model when offline (Gemini Nano on Android, Apple Foundation Models on iOS 26+).
 
 ## Tech Stack
 
@@ -40,7 +40,8 @@ For exact versions, always read `package.json` (JS deps) and `android/app/build.
 - `react-native-svg` — SVG icon rendering
 
 ### Dev (JS — see `package.json` devDependencies)
-- `jest` / `babel-jest` — test runner (configured but no tests written yet)
+- `jest` / `babel-jest` — test runner (see Test Infrastructure)
+- `@testing-library/react-native` — hook/component testing
 - `eslint` / `prettier` — linting and formatting
 - `patch-package` — patches for `react-native`, `react-native-svg`, `markdown-it`
 - `react-native-svg-transformer` — import `.svg` files as React components
@@ -50,6 +51,11 @@ For exact versions, always read `package.json` (JS deps) and `android/app/build.
 - Kotlin Coroutines — async support for native modules
 - Android `SpeechRecognizer` (SDK, no extra dep) — on-device speech-to-text
 - Android `TextToSpeech` (SDK, no extra dep) — text-to-speech
+
+### Native-only (iOS — system frameworks, no extra deps)
+- `FoundationModels` — Apple on-device LLM (iOS 26+, Apple Intelligence devices only; compiled in conditionally)
+- `Speech` (`SFSpeechRecognizer`) — speech-to-text
+- `AVFoundation` (`AVSpeechSynthesizer`) — text-to-speech
 
 ## Project Structure
 
@@ -77,11 +83,17 @@ For exact versions, always read `package.json` (JS deps) and `android/app/build.
 │   │   ├── MoreScreen.js
 │   │   ├── ToolsScreen.js
 │   │   └── index.js
+│   ├── context/
+│   │   └── ThemeContext.js
 │   ├── hooks/
 │   │   ├── useContent.js           # Content fetching, caching, search, section state
-│   │   └── useGameAssistant.js     # Voice assistant state machine
+│   │   └── useGameAssistant.js     # Voice assistant state machine + cloud/on-device routing
 │   ├── services/
-│   │   └── contentService.js       # GitHub fetch, cache, markdown parsing
+│   │   ├── contentService.js       # GitHub fetch, cache, markdown parsing
+│   │   ├── geminiService.js        # Cloud Gemini (gemini-2.5-flash) client, 15s timeout
+│   │   ├── ragService.js           # Chunk retrieval for small on-device context windows
+│   │   ├── ragLogger.js / errorLogger.js
+│   ├── tipJar/themes.js
 │   ├── utils/
 │   │   ├── sanitizeTextForSpeech.js
 │   │   └── searchUtils.js
@@ -108,6 +120,10 @@ For exact versions, always read `package.json` (JS deps) and `android/app/build.
 │   ├── Podfile                     # CocoaPods config
 │   └── LordsandLadsRules/
 │       ├── AppDelegate.swift
+│       ├── VoiceAssistant/         # Native module: Foundation Models + STT + TTS
+│       │   ├── VoiceAssistantSwift.swift
+│       │   ├── RCTVoiceAssistant.mm/.h
+│       │   └── ThinkingSoundPlayer.swift
 │       ├── Info.plist
 │       ├── LaunchScreen.storyboard
 │       └── PrivacyInfo.xcprivacy
@@ -115,9 +131,9 @@ For exact versions, always read `package.json` (JS deps) and `android/app/build.
 ├── patches/                        # patch-package patches (markdown-it, react-native, react-native-svg)
 ├── scripts/
 │   └── generateBuildInfo.js        # Stamps git commit + version into src/buildInfo.js
-└── .cursor/
-    ├── rules/                      # Project-level Cursor rules
-    └── agents/                     # Agent definitions (this ecosystem)
+├── __tests__/                      # Jest unit tests
+└── .claude/
+    └── agents/                     # Claude Code subagent definitions
 ```
 
 ## Architecture Notes
@@ -125,7 +141,8 @@ For exact versions, always read `package.json` (JS deps) and `android/app/build.
 - **No formal state management library** — state is managed via React hooks (`useState`, `useEffect`, `useRef`) and lifted to `App.js`
 - **No navigation library** — tab navigation is manual via `PagerView` (Android) and horizontal `ScrollView` (iOS)
 - **Content is fetched from GitHub** — rules and expansion Markdown files are pulled at runtime, cached in AsyncStorage, and parsed into collapsible section trees
-- **AI voice assistant is Android-only** — uses a Kotlin TurboModule (New Architecture) for Gemini Nano inference, on-device STT, and TTS. iOS has no voice assistant implementation yet.
+- **AI assistant is cloud-first with on-device fallback** — `useGameAssistant` sends the full rules to cloud Gemini when an API key is configured and "Force Local LLM" is off. On any cloud failure (offline, timeout, rate limit) it falls back to the on-device model with RAG-retrieved chunks. There is no connectivity pre-check, so offline detection relies on the request failing.
+- **Native voice modules on both platforms** — Android: Kotlin TurboModule (Gemini Nano via ML Kit, `SpeechRecognizer`, `TextToSpeech`). iOS: Swift module (Foundation Models, `SFSpeechRecognizer`, `AVSpeechSynthesizer`). Both are exposed through the same spec, `src/specs/NativeVoiceAssistant.ts`.
 - **TurboModule (New Architecture)** — the native bridge uses React Native's TurboModule system with a TypeScript codegen spec at `src/specs/NativeVoiceAssistant.ts`
 - **Font scaling disabled globally** — `allowFontScaling = false` set in `index.js` for consistent layout
 
@@ -158,10 +175,9 @@ For exact versions, always read `package.json` (JS deps) and `android/app/build.
 
 ## Test Infrastructure
 
-- **Jest** is configured in `package.json` (`npm test`) but **no tests have been written yet**
-- **No E2E framework** is currently installed (no Maestro, no Detox)
-- **No component testing** setup (no React Native Testing Library)
-- The test infrastructure will need to be set up from scratch
+- **Jest** unit tests live in `__tests__/` (`npm test`): prompt building, speech sanitizing, styles, and the `useGameAssistant` hook via React Native Testing Library. Coverage is thin. Nothing covers content parsing, search, or screens yet.
+- **No E2E framework** is installed (no Maestro, no Detox)
+- **No CI** — tests only run locally
 
 ## UI Regression Checklist
 
@@ -176,7 +192,7 @@ Run on iOS (and Android where parity is expected) for any UI or layout change. R
 ## Known Gaps / Tech Debt
 
 - No formal design token system — colors/spacing hardcoded
-- No automated test suite of any kind
-- App.js is a 600+ line monolith — needs decomposition
+- Thin unit test coverage, no E2E tests, no CI
+- App.js is a ~590-line monolith — needs decomposition
 - No navigation library — manual tab switching
 - Font scaling disabled globally — accessibility concern
