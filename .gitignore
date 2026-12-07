@@ -101,3 +101,6 @@ src/buildInfo.js
 # Thinking sounds — auto-synced at build time from assets/audio/thinking_sounds/
 ios/LordsandLadsRules/ThinkingSounds/
 android/app/src/main/assets/audio/thinking_sounds/
+
+# Stray output from manual `react-native bundle` runs with a mis-set --bundle-output/--assets-dest
+ios/ios/
