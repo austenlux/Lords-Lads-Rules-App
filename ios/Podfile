@@ -31,6 +31,12 @@ target 'LordsandLadsRules' do
     installer.pods_project.targets.each do |target|
       target.build_configurations.each do |config|
         config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.1'
+        # fmt 11.0.2 (pinned by RN 0.77) fails under Xcode 26.4+ clang in C++20 mode
+        # ("call to consteval function ... is not a constant expression"). Building just
+        # the fmt pod as C++17 avoids the consteval path. Remove after upgrading RN.
+        if target.name == 'fmt'
+          config.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'c++17'
+        end
       end
     end
   end
