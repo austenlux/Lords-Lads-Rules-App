@@ -218,5 +218,6 @@ Run on iOS (and Android where parity is expected) for any UI or layout change. R
 - Formatting (Prettier) not enforced; several style lint rules are off in `.eslintrc.js`
 - Two `useContent` effects are intentionally trigger-only (documented `eslint-disable` lines)
 - Remaining npm advisories need major upgrades: `markdown-it` 12 (fixed in 14; blocked by `react-native-markdown-display`), `linkify-it` (no fix; autolinking off), `image-size`/`glob`/`minimatch`/`fast-xml-parser` (build tooling only, blocked by RN 0.77 / Metro). Upgrading React Native is the real fix.
+- RN 0.77 workarounds to remove after upgrading React Native: the `react-native-svg` Yoga patch, and the `fmt` pod built as C++17 in `ios/Podfile` `post_install` (fmt 11.0.2 doesn't compile under Xcode 26.4+ in C++20)
 - No navigation library — manual tab switching
 - Font scaling disabled globally — accessibility concern
