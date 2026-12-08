@@ -376,11 +376,19 @@ describe('useGameAssistant — answer routing (cloud first, on-device fallback)'
     expect(mockNativeModule.askQuestion).toHaveBeenCalledTimes(1);
   });
 
-  it('skips the cloud entirely while recently offline', async () => {
+  it('skips the cloud while recently offline when an on-device model is available', async () => {
     gemini.isCloudLikelyOffline.mockReturnValue(true);
-    await ask();
+    const { result } = await ask();
     expect(gemini.askGemini).not.toHaveBeenCalled();
     expect(mockNativeModule.askQuestion).toHaveBeenCalledTimes(1);
+    expect(result.current.cloudLlmStatus.lastFallbackReason).toMatch(/Offline/);
+  });
+
+  it('still tries the cloud while recently offline when there is no on-device model', async () => {
+    mockNativeModule.checkModelStatus.mockResolvedValue('unavailable');
+    gemini.isCloudLikelyOffline.mockReturnValue(true);
+    await ask();
+    expect(gemini.askGemini).toHaveBeenCalledWith('mock_gemini_prompt');
   });
 
   it('uses the on-device model when no API key is configured', async () => {

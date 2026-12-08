@@ -347,7 +347,7 @@ describe('offline backoff', () => {
     expect(svc.isCloudLikelyOffline(Date.now() + svc.OFFLINE_BACKOFF_MS)).toBe(false);
   });
 
-  it('marks cloud offline after a timeout', async () => {
+  it('does not mark offline after a timeout (slow answer on a live connection)', async () => {
     const svc = loadService();
     global.fetch.mockImplementation((_, { signal }) => new Promise((_resolve, reject) => {
       signal.addEventListener('abort', () => {
@@ -359,7 +359,22 @@ describe('offline backoff', () => {
     const pending = svc.askGemini('q');
     jest.advanceTimersByTime(15_000);
     await expect(pending).rejects.toThrow('timed out');
-    expect(svc.isCloudLikelyOffline()).toBe(true);
+    expect(svc.isCloudLikelyOffline()).toBe(false);
+  });
+
+  it('ignores a connection failure from a request older than a newer success', async () => {
+    const svc = loadService();
+    let rejectOld;
+    global.fetch
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectOld = reject; }))
+      .mockResolvedValueOnce(okResponse(candidateText('fresh')));
+
+    const oldRequest = svc.askGemini('probe');
+    await expect(svc.askGemini('question')).resolves.toBe('fresh');
+    rejectOld(new TypeError('Network request failed'));
+    await expect(oldRequest).rejects.toThrow('Network request failed');
+
+    expect(svc.isCloudLikelyOffline()).toBe(false);
   });
 
   it('does not mark offline for HTTP errors (the network is up)', async () => {

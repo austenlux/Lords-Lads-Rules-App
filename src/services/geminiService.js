@@ -15,9 +15,10 @@ const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models
 const REQUEST_TIMEOUT_MS = 15_000;
 
 /**
- * After a network-level failure (no HTTP response, or timeout), skip cloud calls for
- * this long and go straight to the on-device model, so offline users don't wait for
- * the full request timeout on every question.
+ * After a request fails to connect at all (fetch rejects before any HTTP response),
+ * callers may skip the cloud for this long and use the on-device model instead.
+ * Timeouts don't count: Gemini only sends headers once generation finishes, so a
+ * slow answer on a good connection would look like a timeout.
  */
 export const OFFLINE_BACKOFF_MS = 30_000;
 
@@ -25,10 +26,13 @@ const callTimestamps = [];
 let sessionCallCount = 0;
 let lastRateLimitTs = null;
 let lastNetworkFailureTs = null;
+// Request ordering, so a slow old request's failure can't override a newer success.
+let requestSeq = 0;
+let lastRespondedSeq = 0;
 
 /**
- * @returns {boolean} True if a cloud request recently failed at the network level.
- * Cleared by the next request that gets any HTTP response.
+ * @returns {boolean} True if a cloud request recently failed to connect.
+ * Cleared by any request that gets an HTTP response.
  */
 export function isCloudLikelyOffline(now = Date.now()) {
   return lastNetworkFailureTs !== null && now - lastNetworkFailureTs < OFFLINE_BACKOFF_MS;
@@ -79,6 +83,7 @@ export async function askGemini(prompt) {
     callTimestamps.shift();
   }
 
+  const seq = ++requestSeq;
   let gotResponse = false;
   try {
     const response = await fetch(GEMINI_ENDPOINT, {
@@ -108,6 +113,7 @@ export async function askGemini(prompt) {
     });
 
     gotResponse = true;
+    lastRespondedSeq = Math.max(lastRespondedSeq, seq);
     lastNetworkFailureTs = null;
 
     if (response.status === 429) {
@@ -128,7 +134,8 @@ export async function askGemini(prompt) {
 
     return text;
   } catch (err) {
-    if (!gotResponse) {
+    const isConnectionFailure = !gotResponse && err.name !== 'AbortError';
+    if (isConnectionFailure && seq > lastRespondedSeq) {
       lastNetworkFailureTs = Date.now();
     }
     if (err.name === 'AbortError') {

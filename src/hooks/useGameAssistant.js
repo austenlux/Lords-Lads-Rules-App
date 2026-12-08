@@ -59,6 +59,11 @@ const ERRORS = {
 
 export function useGameAssistant() {
   const [isSupported, setIsSupported] = useState(false);
+  // askTheRules is a stable callback; it reads on-device support through this ref.
+  const isSupportedRef = useRef(false);
+  useEffect(() => {
+    isSupportedRef.current = isSupported;
+  }, [isSupported]);
   const [isListening, setIsListening] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
   const [partialSpeech, setPartialSpeech] = useState('');
@@ -469,17 +474,24 @@ export function useGameAssistant() {
         let cloudFailReason = null;
         const forceLocal = (await AsyncStorage.getItem(FORCE_LOCAL_LLM_KEY)) === 'true';
 
-        const likelyOffline = isCloudLikelyOffline();
+        // Skip the cloud after a recent connection failure — but only when an on-device
+        // model exists to answer instead; cloud-only devices keep retrying the cloud.
+        const skipCloudOffline = isCloudLikelyOffline() && isSupportedRef.current;
         if (forceLocal) {
           cloudFailReason = 'Force Local LLM enabled';
         } else if (!isGeminiConfigured()) {
           cloudFailReason = 'API key not configured';
-        } else if (likelyOffline) {
-          cloudFailReason = 'Offline (recent network failure) — using on-device model';
+        } else if (skipCloudOffline) {
+          cloudFailReason = 'Offline (recent connection failure) — using on-device model';
           logEvent('Voice', cloudFailReason);
+          setCloudLlmStatus(prev => ({
+            ...prev,
+            fallbackCount: prev.fallbackCount + 1,
+            lastFallbackReason: cloudFailReason,
+          }));
         }
 
-        if (!forceLocal && isGeminiConfigured() && !likelyOffline) {
+        if (!forceLocal && isGeminiConfigured() && !skipCloudOffline) {
           try {
             const rawRules = ragIndex?.rawRules || '';
             const rawExpansions = ragIndex?.rawExpansions || '';
