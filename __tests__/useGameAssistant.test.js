@@ -90,7 +90,7 @@ describe('useGameAssistant', () => {
     jest.useRealTimers();
   });
 
-  it('returns initial state with all expected keys', () => {
+  it('returns initial state with all expected keys', async () => {
     const { result } = renderHook(() => useGameAssistant());
 
     expect(result.current).toHaveProperty('isSupported');
@@ -110,6 +110,11 @@ describe('useGameAssistant', () => {
     expect(result.current).toHaveProperty('previewVoice');
     expect(result.current).toHaveProperty('retryModelSetup');
     expect(result.current).toHaveProperty('modelDebugInfo');
+
+    // Let mount-time async setup settle inside act().
+    await act(async () => {
+      await flushTimersAndMicrotasks();
+    });
   });
 
   it('sets isSupported=true when model is available (Android)', async () => {
@@ -178,17 +183,25 @@ describe('useGameAssistant', () => {
     expect(result.current.micPermissionStatus).toBe('undetermined');
   });
 
-  it('subscribes to all native events on mount', () => {
+  it('subscribes to all native events on mount', async () => {
     renderHook(() => useGameAssistant());
 
     expect(mockNativeModule.onSpeechPartialResults).toHaveBeenCalled();
     expect(mockNativeModule.onSpeechFinalResults).toHaveBeenCalled();
     expect(mockNativeModule.onAIChunkReceived).toHaveBeenCalled();
     expect(mockNativeModule.onTTSFinished).toHaveBeenCalled();
+
+    await act(async () => {
+      await flushTimersAndMicrotasks();
+    });
   });
 
   it('stopAssistant calls native stopAssistant and resets state', async () => {
     const { result } = renderHook(() => useGameAssistant());
+
+    await act(async () => {
+      await flushTimersAndMicrotasks();
+    });
 
     act(() => {
       result.current.stopAssistant();
