@@ -19,7 +19,7 @@ export default function TitleSection({ title, content, searchQuery, onNavigate, 
       Animated.timing(fadeAnim, { toValue: 1, duration: 300, useNativeDriver: true }),
       Animated.timing(slideAnim, { toValue: 0, duration: 300, useNativeDriver: true }),
     ]).start();
-  }, []);
+  }, [fadeAnim, slideAnim]);
 
   function extractTableOfContents() {
     if (!content) return { mainContent: '', tocContent: '' };

@@ -1,78 +1,32 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StatusBar,
-  Image,
-  Dimensions,
-  Platform,
-  ScrollView,
-  Linking,
-  NativeModules,
-  StyleSheet,
-} from 'react-native';
-import PagerView from 'react-native-pager-view';
-import { scaleFontSize } from './src/utils/scaleFontSize';
-import RulesIcon from './assets/icons/rules.svg';
-import CrownIcon from './assets/icons/crown.svg';
-import ToolsIcon from './assets/icons/tools.svg';
-import AboutIcon from './assets/icons/about.svg';
-import SearchIcon from './assets/icons/search.svg';
+import React, { useCallback, useMemo } from 'react';
+import { View, StatusBar, Platform } from 'react-native';
+import { useSafeAreaInsets, SafeAreaView } from 'react-native-safe-area-context';
 import { createStyles, createMarkdownStyles } from './src/styles';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
+import { useAppStartup } from './src/hooks/useAppStartup';
 import { useContent } from './src/hooks/useContent';
 import { useGameAssistant } from './src/hooks/useGameAssistant';
+import { useRagIndex } from './src/hooks/useRagIndex';
+import { useConversationLoop } from './src/hooks/useConversationLoop';
+import { usePageLayout } from './src/hooks/usePageLayout';
 import { ContentScreen, MoreScreen, ToolsScreen } from './src/screens';
-import { VoiceAssistantFAB, VoiceAssistantModal, ExpansionDivider } from './src/components';
-import { useSafeAreaInsets, SafeAreaView } from 'react-native-safe-area-context';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { buildIndex } from './src/services/ragService';
+import {
+  AssistantOverlay,
+  BackgroundLogo,
+  ExpansionDivider,
+  PermissionDialog,
+  SearchHeader,
+  TabBar,
+  TabPager,
+} from './src/components';
+import {
+  IOS_HEADER_BAR_HEIGHT,
+  SEARCHABLE_TABS,
+  TAB_BAR_BOTTOM_INSET_MAX,
+  TAB_BAR_HEIGHT,
+} from './src/navigation/tabs';
 
-const LEGACY_SUMMARY_KEYS = [
-  '@cache_rules_summary',
-  '@cache_expansions_summary',
-  '@cache_rules_summary_hash',
-  '@cache_expansions_summary_hash',
-  '@lnl_show_summary_enabled',
-];
-
-const SPLASH_MIN_MS = 1000;
-const LOGO_SIZE_RATIO = 0.9;
-/** iOS: asset catalog image (Metro require doesn't work in iOS release builds).
-    Android: Metro-bundled greyscale logo. */
-const BG_LOGO_IOS = { uri: 'BgLogo' };
-const BG_LOGO_ANDROID = require('./assets/logo_dark_greyscale.png');
-
-const TAB_CONFIG = {
-  stump:        { Icon: RulesIcon,  label: 'Stump' },
-  lordsandlads: { Icon: CrownIcon,  label: 'L&L' },
-  tools:        { Icon: ToolsIcon,  label: 'Tools' },
-  more:         { Icon: AboutIcon,   label: 'More' },
-};
-
-/** Tab bar height; used for explicit PagerView height on iOS to fix child layout. */
-const TAB_BAR_HEIGHT = 68;
-/** Cap bottom inset so we don't reserve more than needed for the OS gesture bar (avoids excessive gap). */
-const TAB_BAR_BOTTOM_INSET_MAX = 20;
-
-/** On iOS, PagerView children get 0 height with flex-only layout; use explicit height. */
-function getPageHeight() {
-  return Dimensions.get('window').height - TAB_BAR_HEIGHT;
-}
-
-function getLogoLayout() {
-  const { width, height } = Dimensions.get('window');
-  const logoSize = Math.min(width, height) * LOGO_SIZE_RATIO;
-  return {
-    width,
-    height,
-    logoSize,
-    logoLeft: (width - logoSize) / 2,
-    logoTop: (height - logoSize) / 2,
-  };
-}
+const isIOS = Platform.OS === 'ios';
 
 export default function App() {
   return (
@@ -83,505 +37,194 @@ export default function App() {
 }
 
 function AppContent() {
+  useAppStartup();
+
   const { accent, accentGlow, titleFontStyle, bodyFontStyle } = useTheme();
   const styles = useMemo(() => createStyles(accent, accentGlow), [accent, accentGlow]);
-  const markdownStyles = useMemo(() => createMarkdownStyles(accent, titleFontStyle, bodyFontStyle), [accent, titleFontStyle, bodyFontStyle]);
+  const markdownStyles = useMemo(
+    () => createMarkdownStyles(accent, titleFontStyle, bodyFontStyle),
+    [accent, titleFontStyle, bodyFontStyle],
+  );
 
-  const [isConvoOpen, setIsConvoOpen] = useState(false);
-  const [showMicDialog, setShowMicDialog] = useState(false);
-  const prevIsThinkingRef = useRef(false);
-  const askTheRulesRef = useRef(null);
-  const isIOS = Platform.OS === 'ios';
-  const pagerRef = useRef(null);
-  const iosScrollRef = useRef(null);
   const insets = useSafeAreaInsets();
   const tabBarBottomInset = Math.min(insets.bottom, TAB_BAR_BOTTOM_INSET_MAX);
+  const { windowWidth, contentHeight, pageStyle, onContentAreaLayout } = usePageLayout();
 
-  useEffect(() => {
-    const t = setTimeout(() => {
-      if (isIOS) {
-        NativeModules.NativeSplashScreen?.dismiss();
-      } else {
-        NativeModules.NativeSplashScreen?.hide();
-      }
-    }, SPLASH_MIN_MS);
-    return () => clearTimeout(t);
-  }, []);
+  const assistant = useGameAssistant();
+  const content = useContent(styles, markdownStyles);
+  const { activeTab, setActiveTab, renderSection } = content;
 
-  useEffect(() => {
-    AsyncStorage.multiRemove(LEGACY_SUMMARY_KEYS).catch(() => {});
-  }, []);
+  const { ragIndexRef, ragIndexReady, ragChunkCount } = useRagIndex(
+    content.content,
+    content.expansionsContent,
+    content.stumpContent,
+  );
 
-  const {
-    isSupported: aiSupported,
-    isListening,
-    isThinking,
-    isActive: aiActive,
-    partialSpeech,
-    askTheRules,
-    stopAssistant,
-    availableVoices,
-    selectedVoiceId,
-    previewVoice,
-    messages,
-    modelStatus,
-    micPermissionStatus,
-    requestMicPermission,
-    speechPermissionStatus,
-    speechPermissionError,
-    clearSpeechPermissionError,
-    retryModelSetup,
-    modelDebugInfo,
-    cloudLlmStatus,
-    geminiUsageStats,
-  } = useGameAssistant();
-
-  const {
-    loading,
-    content,
-    expansionsContent,
-    expansionSections,
-    sections,
-    stumpContent,
-    stumpSections,
-    stumpEmpty,
-    stumpLastSynced,
-    lnlCombinedSections,
-    searchQuery,
-    showSearch,
-    activeTab,
-    setActiveTab,
-    lastFetchDate,
-    rulesLastSynced,
-    expansionsLastSynced,
-    rulesEmpty,
-    expansionsEmpty,
-    expansionsRateLimited,
-    retryFetchContent,
-    rulesScrollViewRef,
-    expansionsScrollViewRef,
-    stumpScrollViewRef,
-    saveScrollY,
-    searchInputRef,
-    handleSearchQueryChange,
-    toggleSearchBar,
-    renderSection,
-  } = useContent(styles, markdownStyles);
-
-  const tabs = useMemo(() => ['stump', 'lordsandlads', 'tools', 'more'], []);
-  const tabToIndex = useCallback((tab) => tabs.indexOf(tab), [tabs]);
-
-  // ── RAG index ───────────────────────────────────────────────────────────
-  const [ragIndexReady, setRagIndexReady] = useState(false);
-  const [ragChunkCount, setRagChunkCount] = useState(0);
-  const ragIndexRef = useRef(null);
-
-  useEffect(() => {
-    if (!content && !expansionsContent && !stumpContent) return;
-    const index = buildIndex(content || '', expansionsContent || '', stumpContent || '');
-    index.rawRules = content || '';
-    index.rawExpansions = expansionsContent || '';
-    index.rawStump = stumpContent || '';
-    ragIndexRef.current = index;
-    setRagChunkCount(index.totalChunks);
-    setRagIndexReady(index.totalChunks > 0);
-  }, [content, expansionsContent, stumpContent]);
-
-  // Keep askTheRulesRef current so the auto-continue timeout always calls
-  // the latest version regardless of when the 600ms delay resolves.
-  useEffect(() => {
-    askTheRulesRef.current = askTheRules;
-  }, [askTheRules]);
-
-  // Auto-start the next listening turn after the assistant finishes speaking.
-  // Triggers only when isThinking transitions true→false while the convo is open.
-  useEffect(() => {
-    const wasThinking = prevIsThinkingRef.current;
-    prevIsThinkingRef.current = isThinking;
-    if (wasThinking && !isThinking && isConvoOpen && !isListening) {
-      const timer = setTimeout(() => {
-        askTheRulesRef.current?.(ragIndexRef.current);
-      }, 600);
-      return () => clearTimeout(timer);
-    }
-  }, [isThinking, isConvoOpen, isListening]);
-
-
-  const logoLayout = getLogoLayout();
-  const { width: windowWidth, height: windowHeight } = Dimensions.get('window');
-  const pageHeight = getPageHeight();
-  const pageStyle = Platform.OS === 'ios' ? { flex: 1, height: pageHeight } : { flex: 1 };
-
-  const [contentAreaHeight, setContentAreaHeight] = useState(null);
-  const handleContentAreaLayout = (e) => {
-    const { height } = e.nativeEvent.layout;
-    if (height > 0) setContentAreaHeight(height);
-  };
-  const effectivePageHeight = (Platform.OS === 'ios' && contentAreaHeight) ? contentAreaHeight : pageHeight;
-  const effectivePageStyle = Platform.OS === 'ios'
-    ? { flex: 1, height: effectivePageHeight, width: windowWidth }
-    : { flex: 1 };
-
-  useEffect(() => {
-    const index = tabToIndex(activeTab);
-    if (index >= 0 && pagerRef.current?.setPage) {
-      pagerRef.current.setPage(index);
-    }
-    if (isIOS && iosScrollRef.current != null && typeof index === 'number' && index >= 0) {
-      iosScrollRef.current.scrollTo({ x: index * windowWidth, animated: true });
-    }
-  }, [activeTab, tabs, tabToIndex]);
-
-  const handlePageSelected = (e) => {
-    const index = e.nativeEvent.position;
-    if (tabs[index]) setActiveTab(tabs[index]);
-  };
-
-  const goToTab = (tab) => setActiveTab(tab);
-
-  /** iOS only: fixed height for search header (fits both icon and expanded bar; no jump on toggle). */
-  const IOS_HEADER_BAR_HEIGHT = 72;
+  const conversation = useConversationLoop({
+    askTheRules: assistant.askTheRules,
+    stopAssistant: assistant.stopAssistant,
+    isThinking: assistant.isThinking,
+    isListening: assistant.isListening,
+    micPermissionStatus: assistant.micPermissionStatus,
+    requestMicPermission: assistant.requestMicPermission,
+    clearSpeechPermissionError: assistant.clearSpeechPermissionError,
+    ragIndexRef,
+  });
 
   const lnlRenderSection = useCallback((section, index, parentPath, overrideToggle) => {
     if (section.isDivider) return <ExpansionDivider key={`divider-${index}`} />;
     return renderSection(section, index, parentPath, overrideToggle);
   }, [renderSection]);
 
-  const renderPage = (tab) => {
-    const contentHeight = Platform.OS === 'ios' ? effectivePageHeight : undefined;
-    if (tab === 'stump') {
-      return (
-        <ContentScreen
-          key="stump"
-          sections={stumpSections}
-          searchQuery={searchQuery}
-          renderSection={renderSection}
-          scrollViewRef={stumpScrollViewRef}
-          onScroll={saveScrollY('stump')}
-          styles={styles}
-          contentHeight={contentHeight}
-          contentPaddingTop={isIOS ? insets.top + IOS_HEADER_BAR_HEIGHT : undefined}
-          isEmptyState={stumpEmpty}
-          isLoading={loading}
-          onRetry={retryFetchContent}
-          emptyStateContentLabel="Stump rules"
-        />
-      );
-    }
-    if (tab === 'lordsandlads') {
-      return (
-        <ContentScreen
-          key="lordsandlads"
-          sections={lnlCombinedSections}
-          searchQuery={searchQuery}
-          renderSection={lnlRenderSection}
-          scrollViewRef={rulesScrollViewRef}
-          onScroll={saveScrollY('lordsandlads')}
-          styles={styles}
-          contentHeight={contentHeight}
-          contentPaddingTop={isIOS ? insets.top + IOS_HEADER_BAR_HEIGHT : undefined}
-          isEmptyState={rulesEmpty && expansionsEmpty}
-          isLoading={loading}
-          rateLimited={expansionsRateLimited}
-          onRetry={retryFetchContent}
-          emptyStateContentLabel="Lords & Lads rules"
-        />
-      );
-    }
-    if (tab === 'tools') {
-      return <ToolsScreen key="tools" styles={styles} contentHeight={contentHeight} contentPaddingTop={isIOS ? insets.top + IOS_HEADER_BAR_HEIGHT : undefined} />;
-    }
-    return (
-      <MoreScreen
-        key="more"
-        lastFetchDate={lastFetchDate}
-        rulesLastSynced={rulesLastSynced}
-        expansionsLastSynced={expansionsLastSynced}
-        stumpLastSynced={stumpLastSynced}
-        styles={styles}
-        contentHeight={contentHeight}
-        contentPaddingTop={isIOS ? insets.top + IOS_HEADER_BAR_HEIGHT : undefined}
-        isVoiceAssistantSupported={aiSupported}
-        availableVoices={availableVoices}
-        selectedVoiceId={selectedVoiceId}
-        onVoiceSelect={previewVoice}
-        modelStatus={modelStatus}
-        micPermissionStatus={micPermissionStatus}
-        speechPermissionStatus={speechPermissionStatus}
-        onRetryModelSetup={retryModelSetup}
-        modelDebugInfo={modelDebugInfo}
-        ragIndexReady={ragIndexReady}
-        ragChunkCount={ragChunkCount}
-        cloudLlmStatus={cloudLlmStatus}
-        geminiUsageStats={geminiUsageStats}
-        onRefreshContent={retryFetchContent}
-      />
-    );
+  const allContentEmpty = content.stumpEmpty && content.rulesEmpty && content.expansionsEmpty;
+  const pageProps = {
+    styles,
+    contentHeight,
+    contentPaddingTop: isIOS ? insets.top + IOS_HEADER_BAR_HEIGHT : undefined,
   };
 
-  const successContent = (
+  const renderPage = (tab) => {
+    switch (tab) {
+      case 'stump':
+        return (
+          <ContentScreen
+            key="stump"
+            {...pageProps}
+            sections={content.stumpSections}
+            searchQuery={content.searchQuery}
+            renderSection={renderSection}
+            scrollViewRef={content.stumpScrollViewRef}
+            onScroll={content.saveScrollY('stump')}
+            isEmptyState={content.stumpEmpty}
+            isLoading={content.loading}
+            onRetry={content.retryFetchContent}
+            emptyStateContentLabel="Stump rules"
+          />
+        );
+      case 'lordsandlads':
+        return (
+          <ContentScreen
+            key="lordsandlads"
+            {...pageProps}
+            sections={content.lnlCombinedSections}
+            searchQuery={content.searchQuery}
+            renderSection={lnlRenderSection}
+            scrollViewRef={content.rulesScrollViewRef}
+            onScroll={content.saveScrollY('lordsandlads')}
+            isEmptyState={content.rulesEmpty && content.expansionsEmpty}
+            isLoading={content.loading}
+            rateLimited={content.expansionsRateLimited}
+            onRetry={content.retryFetchContent}
+            emptyStateContentLabel="Lords & Lads rules"
+          />
+        );
+      case 'tools':
+        return <ToolsScreen key="tools" {...pageProps} />;
+      default:
+        return (
+          <MoreScreen
+            key="more"
+            {...pageProps}
+            lastFetchDate={content.lastFetchDate}
+            rulesLastSynced={content.rulesLastSynced}
+            expansionsLastSynced={content.expansionsLastSynced}
+            stumpLastSynced={content.stumpLastSynced}
+            isVoiceAssistantSupported={assistant.isSupported}
+            availableVoices={assistant.availableVoices}
+            selectedVoiceId={assistant.selectedVoiceId}
+            onVoiceSelect={assistant.previewVoice}
+            modelStatus={assistant.modelStatus}
+            micPermissionStatus={assistant.micPermissionStatus}
+            speechPermissionStatus={assistant.speechPermissionStatus}
+            onRetryModelSetup={assistant.retryModelSetup}
+            modelDebugInfo={assistant.modelDebugInfo}
+            ragIndexReady={ragIndexReady}
+            ragChunkCount={ragChunkCount}
+            cloudLlmStatus={assistant.cloudLlmStatus}
+            geminiUsageStats={assistant.geminiUsageStats}
+            onRefreshContent={content.retryFetchContent}
+          />
+        );
+    }
+  };
+
+  const screens = (
     <>
       <StatusBar barStyle="light-content" backgroundColor="transparent" translucent={true} />
-      <View style={styles.mainContainer} onLayout={handleContentAreaLayout}>
-        <View
-          style={[
-            styles.globalSearchHeader,
-            (activeTab === 'tools' || activeTab === 'more' || (stumpEmpty && rulesEmpty && expansionsEmpty)) && { opacity: 0, pointerEvents: 'none' },
-            isIOS && { paddingTop: insets.top + 10, minHeight: insets.top + IOS_HEADER_BAR_HEIGHT, height: insets.top + IOS_HEADER_BAR_HEIGHT },
-          ]}
-        >
-          {!showSearch ? (
-            <>
-              <View style={styles.spacer} />
-              <TouchableOpacity style={styles.searchIconContainer} onPress={toggleSearchBar}>
-                <SearchIcon width={24} height={24} fill="#2196F3" />
-              </TouchableOpacity>
-            </>
-          ) : (
-            <View style={styles.searchBarWrapper}>
-              <TextInput
-                ref={searchInputRef}
-                style={[styles.searchInput, bodyFontStyle]}
-                placeholder={activeTab === 'stump' ? 'Search Stump rules...' : activeTab === 'lordsandlads' ? 'Search Lords & Lads...' : 'Search...'}
-                placeholderTextColor="#888"
-                value={searchQuery}
-                onChangeText={handleSearchQueryChange}
-                autoFocus={true}
-              />
-              <TouchableOpacity style={styles.closeIconContainer} onPress={toggleSearchBar}>
-                <Text style={styles.closeIcon}>✕</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        </View>
-        {isIOS ? (
-          <ScrollView
-            ref={iosScrollRef}
-            horizontal
-            pagingEnabled
-            showsHorizontalScrollIndicator={false}
-            onMomentumScrollEnd={(e) => {
-              const index = Math.round(e.nativeEvent.contentOffset.x / windowWidth);
-              if (tabs[index]) setActiveTab(tabs[index]);
-            }}
-            style={{ flex: 1, backgroundColor: 'transparent' }}
-          >
-            {tabs.map((tab) => (
-              <View key={tab} style={[effectivePageStyle, { width: windowWidth, backgroundColor: 'transparent' }]}>
-                {renderPage(tab)}
-              </View>
-            ))}
-          </ScrollView>
-        ) : (
-        <PagerView
-          ref={pagerRef}
-          style={Platform.OS === 'ios' ? { flex: 1, height: effectivePageHeight } : { flex: 1 }}
-          initialPage={tabToIndex(activeTab)}
-          onPageSelected={handlePageSelected}
-        >
-          {tabs.map((tab) => (
-            <View key={tab} style={effectivePageStyle} collapsable={false}>
-              {renderPage(tab)}
-            </View>
-          ))}
-        </PagerView>
-        )}
+      <View style={styles.mainContainer} onLayout={onContentAreaLayout}>
+        <SearchHeader
+          hidden={!SEARCHABLE_TABS.includes(activeTab) || allContentEmpty}
+          activeTab={activeTab}
+          showSearch={content.showSearch}
+          searchQuery={content.searchQuery}
+          onChangeSearchQuery={content.handleSearchQueryChange}
+          onToggleSearch={content.toggleSearchBar}
+          searchInputRef={content.searchInputRef}
+          topInset={insets.top}
+          styles={styles}
+          bodyFontStyle={bodyFontStyle}
+        />
+        <TabPager
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          renderPage={renderPage}
+          pageStyle={pageStyle}
+          windowWidth={windowWidth}
+        />
       </View>
-      <View style={[styles.tabBar, { height: 68 + tabBarBottomInset, paddingBottom: tabBarBottomInset }]}>
-        {tabs.map((tab) => {
-          const { Icon, label } = TAB_CONFIG[tab];
-          const isActive = activeTab === tab;
-          return (
-            <TouchableOpacity
-              key={tab}
-              style={[styles.tabButton, isActive && styles.activeTabButton]}
-              onPress={() => goToTab(tab)}
-            >
-              <View style={[styles.tabButtonInner, isActive && styles.activeTabButtonInner]}>
-                <View style={[styles.tabIconContainer, isActive && styles.activeTabIconContainer]}>
-                  <Icon width={32} height={32} color={isActive ? '#121212' : '#E1E1E1'} fill={isActive ? '#121212' : '#E1E1E1'} style={styles.tabIcon} />
-                </View>
-                <Text style={[styles.tabButtonText, bodyFontStyle, isActive && styles.activeTabButtonText]}>{label}</Text>
-              </View>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+      <TabBar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        bottomInset={tabBarBottomInset}
+        styles={styles}
+        bodyFontStyle={bodyFontStyle}
+      />
     </>
   );
 
-  const mainContent = isIOS ? (
-    <SafeAreaView
-      style={[styles.safeArea, { backgroundColor: 'transparent' }]}
-      edges={['left', 'right', 'bottom']}
-    >
-      {successContent}
-    </SafeAreaView>
-  ) : (
-    <View style={[styles.safeArea, { backgroundColor: 'transparent' }]}>
-      {successContent}
-    </View>
-  );
+  const showAssistant = (assistant.isSupported && ragIndexReady) || assistant.cloudLlmStatus.reachable === true;
+  const showPermissionDialog = conversation.showMicDialog || !!assistant.speechPermissionError;
 
   return (
     <View style={{ flex: 1, backgroundColor: isIOS ? 'transparent' : '#121212' }}>
-      {!isIOS && (
-        <>
-          <Image
-            source={BG_LOGO_ANDROID}
-            style={{
-              position: 'absolute',
-              width: logoLayout.logoSize,
-              height: logoLayout.logoSize,
-              left: logoLayout.logoLeft,
-              top: logoLayout.logoTop,
-            }}
-            resizeMode="contain"
-          />
-          <View style={[StyleSheet.absoluteFillObject, { backgroundColor: 'rgba(18, 18, 18, 0.7)' }]} pointerEvents="none" />
-        </>
-      )}
+      <BackgroundLogo />
       <StatusBar
         barStyle="light-content"
         backgroundColor={isIOS ? 'transparent' : '#121212'}
         translucent={isIOS || undefined}
       />
       <View style={{ flex: 1 }}>
-        {mainContent}
+        {isIOS ? (
+          <SafeAreaView style={[styles.safeArea, { backgroundColor: 'transparent' }]} edges={['left', 'right', 'bottom']}>
+            {screens}
+          </SafeAreaView>
+        ) : (
+          <View style={[styles.safeArea, { backgroundColor: 'transparent' }]}>{screens}</View>
+        )}
       </View>
 
-      {((aiSupported && ragIndexReady) || cloudLlmStatus.reachable === true) && (
-        <View
-          pointerEvents="box-none"
-          style={{ position: 'absolute', left: 0, right: 0, bottom: 0, top: 0, zIndex: 10 }}
-        >
-          <VoiceAssistantModal
-            messages={messages}
-            isOpen={isConvoOpen}
-            fabBottom={TAB_BAR_HEIGHT + tabBarBottomInset + 16}
-          />
-          <View
-            pointerEvents="box-none"
-            style={{ position: 'absolute', right: 20, bottom: TAB_BAR_HEIGHT + tabBarBottomInset + 16 }}
-          >
-            <VoiceAssistantFAB
-              isListening={isListening}
-              isThinking={isThinking}
-              isActive={aiActive}
-              hasConversation={isConvoOpen}
-              onPress={async () => {
-                if (micPermissionStatus === 'granted') {
-                  setIsConvoOpen(true);
-                  askTheRules(ragIndexRef.current);
-                  return;
-                }
-                const result = await requestMicPermission();
-                if (result === 'granted') {
-                  setIsConvoOpen(true);
-                  askTheRules(ragIndexRef.current);
-                } else {
-                  setShowMicDialog(true);
-                }
-              }}
-              onStop={() => {
-                setIsConvoOpen(false);
-                stopAssistant();
-              }}
-            />
-          </View>
-        </View>
+      {showAssistant && (
+        <AssistantOverlay
+          messages={assistant.messages}
+          isConvoOpen={conversation.isConvoOpen}
+          isListening={assistant.isListening}
+          isThinking={assistant.isThinking}
+          isActive={assistant.isActive}
+          bottomOffset={TAB_BAR_HEIGHT + tabBarBottomInset + 16}
+          onStart={conversation.startConversation}
+          onStop={conversation.stopConversation}
+        />
       )}
 
-      {(showMicDialog || speechPermissionError) && (
-        <View style={micDialogStyles.overlay}>
-          <View style={micDialogStyles.backdrop}>
-            <View style={[micDialogStyles.card, { borderColor: `${accent}40` }]}>
-              <Text style={[micDialogStyles.title, { color: accent }, titleFontStyle]}>
-                {speechPermissionError ? 'Speech Recognition Required' : 'Microphone Access Required'}
-              </Text>
-              <Text style={[micDialogStyles.body, bodyFontStyle]}>
-                {speechPermissionError?.code === 'siri_disabled'
-                  ? 'Siri & Dictation must be enabled for on-device speech recognition.\n\nGo to Settings → Apple Intelligence & Siri and enable Siri. Then check Settings → General → Keyboard and enable Dictation.'
-                  : speechPermissionError
-                    ? speechPermissionError.message
-                    : 'Microphone permission was previously denied. You\'ll need to enable it manually in your device settings.'}
-              </Text>
-              <TouchableOpacity
-                style={[micDialogStyles.settingsButton, { backgroundColor: accent }]}
-                onPress={() => {
-                  setShowMicDialog(false);
-                  clearSpeechPermissionError();
-                  setIsConvoOpen(false);
-                  Linking.openURL('App-prefs:General&path=Keyboard').catch(() => Linking.openSettings());
-                }}
-              >
-                <Text style={[micDialogStyles.settingsButtonText, bodyFontStyle]}>
-                  {speechPermissionError?.code === 'siri_disabled' ? 'Open Siri Settings' : 'Open Settings'}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={micDialogStyles.dismissButton}
-                onPress={() => { setShowMicDialog(false); clearSpeechPermissionError(); setIsConvoOpen(false); }}
-              >
-                <Text style={[micDialogStyles.dismissButtonText, bodyFontStyle]}>Dismiss</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
+      {showPermissionDialog && (
+        <PermissionDialog
+          speechPermissionError={assistant.speechPermissionError}
+          accent={accent}
+          titleFontStyle={titleFontStyle}
+          bodyFontStyle={bodyFontStyle}
+          onDismiss={conversation.dismissPermissionDialog}
+        />
       )}
     </View>
   );
 }
-
-const micDialogStyles = StyleSheet.create({
-  overlay: {
-    ...StyleSheet.absoluteFillObject,
-    zIndex: 9999,
-    elevation: 9999,
-  },
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 32,
-  },
-  card: {
-    backgroundColor: '#1E1E1E',
-    borderRadius: 16,
-    padding: 24,
-    width: '100%',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.15)',
-  },
-  title: {
-    fontSize: scaleFontSize(18),
-    fontWeight: '700',
-    marginBottom: 12,
-  },
-  body: {
-    color: '#E0E0E0',
-    fontSize: scaleFontSize(15),
-    lineHeight: 22,
-    marginBottom: 24,
-  },
-  settingsButton: {
-    borderRadius: 10,
-    paddingVertical: 13,
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  settingsButtonText: {
-    color: '#121212',
-    fontSize: scaleFontSize(15),
-    fontWeight: '700',
-  },
-  dismissButton: {
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  dismissButtonText: {
-    color: '#888888',
-    fontSize: scaleFontSize(14),
-  },
-});
