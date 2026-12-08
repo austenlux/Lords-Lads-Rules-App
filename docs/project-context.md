@@ -42,8 +42,12 @@ For exact versions, always read `package.json` (JS deps) and `android/app/build.
 ### Dev (JS — see `package.json` devDependencies)
 - `jest` / `babel-jest` — test runner (see Test Infrastructure)
 - `@testing-library/react-native` — hook/component testing
-- `eslint` / `prettier` — linting and formatting
-- `patch-package` — patches for `react-native`, `react-native-svg`, `markdown-it`
+- `eslint` (`@react-native/eslint-config`, see `.eslintrc.js`) — linting; `prettier` is installed but formatting is not enforced
+- `patch-package` — applies `patches/` on `postinstall`:
+  - `react-native+0.77.3` — CMake autolinking includes, Xcode bundle script
+  - `react-native-svg+15.15.3` — `StyleSizeLength` → `StyleLength` (RN 0.77 Yoga API). **Required** — without it a fresh install does not compile on Android/iOS.
+  - `@op-engineering+op-sqlite+15.2.5`
+  - `markdown-it+12.3.2` (pinned via `overrides`; `react-native-markdown-display` needs 12.x)
 - `react-native-svg-transformer` — import `.svg` files as React components
 
 ### Native-only (Android — see `android/app/build.gradle` dependencies block)
@@ -61,7 +65,7 @@ For exact versions, always read `package.json` (JS deps) and `android/app/build.
 
 ```
 /
-├── App.js                          # Root component — splash, tab navigation, voice assistant
+├── App.js                          # Composition root: wires hooks + shell components (~230 lines)
 ├── index.js                        # Entry point, SafeAreaProvider, font scaling disabled
 ├── package.json
 ├── metro.config.js                 # SVG transformer config
@@ -69,15 +73,17 @@ For exact versions, always read `package.json` (JS deps) and `android/app/build.
 ├── .svgrrc.js                      # SVG transform options
 ├── src/
 │   ├── components/                 # Reusable UI components
-│   │   ├── CollapsibleSection.js
-│   │   ├── EmptySearchResults.js
-│   │   ├── HighlightedMarkdown.js
-│   │   ├── NoWifiIcon.js
-│   │   ├── Section.js
-│   │   ├── TitleSection.js
-│   │   ├── VoiceAssistantFAB.js
-│   │   ├── VoiceAssistantModal.js
+│   │   ├── AssistantOverlay.js     # Conversation panel + mic FAB above the tab bar
+│   │   ├── BackgroundLogo.js       # Android background logo + overlay
+│   │   ├── PermissionDialog.js     # Mic / speech-recognition permission help
+│   │   ├── SearchHeader.js         # Global search icon/bar
+│   │   ├── TabBar.js               # Bottom tabs
+│   │   ├── TabPager.js             # PagerView (Android) / paging ScrollView (iOS)
+│   │   ├── CollapsibleSection.js, Section.js, TitleSection.js, ExpansionDivider.js
+│   │   ├── HighlightedMarkdown.js, EmptySearchResults.js, NoWifiIcon.js, BadgeIcons.js
+│   │   ├── VoiceAssistantFAB.js, VoiceAssistantModal.js
 │   │   └── index.js
+│   ├── navigation/tabs.js          # Tab order/config, tab bar + header layout constants
 │   ├── screens/                    # Screen-level components
 │   │   ├── ContentScreen.js
 │   │   ├── MoreScreen.js
@@ -87,7 +93,11 @@ For exact versions, always read `package.json` (JS deps) and `android/app/build.
 │   │   └── ThemeContext.js
 │   ├── hooks/
 │   │   ├── useContent.js           # Content fetching, caching, search, section state
-│   │   └── useGameAssistant.js     # Voice assistant state machine + cloud/on-device routing
+│   │   ├── useGameAssistant.js     # Voice assistant state machine + cloud/on-device routing
+│   │   ├── useConversationLoop.js  # Hands-free loop: start (mic permission), stop, auto-continue
+│   │   ├── useRagIndex.js          # Builds the retrieval index from the rulebooks
+│   │   ├── useAppStartup.js        # Splash dismissal, legacy key cleanup
+│   │   └── usePageLayout.js        # Explicit page sizing for the iOS pager
 │   ├── services/
 │   │   ├── contentService.js       # GitHub fetch, cache, markdown parsing
 │   │   ├── geminiService.js        # Cloud Gemini (gemini-2.5-flash) client, 15s timeout
@@ -128,20 +138,24 @@ For exact versions, always read `package.json` (JS deps) and `android/app/build.
 │       ├── LaunchScreen.storyboard
 │       └── PrivacyInfo.xcprivacy
 ├── assets/                         # Images, icons, audio files
-├── patches/                        # patch-package patches (markdown-it, react-native, react-native-svg)
+├── patches/                        # patch-package patches (see Dependencies)
 ├── scripts/
-│   └── generateBuildInfo.js        # Stamps git commit + version into src/buildInfo.js
-├── __tests__/                      # Jest unit tests
-└── .claude/
-    └── agents/                     # Claude Code subagent definitions
+│   └── generateBuildInfo.js        # Stamps git commit + version + keys (.env) into src/buildInfo.js
+├── __tests__/                      # Jest tests (one file per module + App wiring smoke test)
+├── __mocks__/svgMock.js            # SVG component stub for Jest
+├── jest.config.js / jest.setup.js  # Jest config; setup mocks AsyncStorage and blocks network
+├── .maestro/                       # Maestro E2E smoke flows (run against an installed build)
+├── .github/workflows/ci.yml        # CI: lint, tests, JS bundles, Android + iOS builds
+├── .githooks/pre-push              # Lint + tests before every push (enabled by `npm install`)
+└── .claude/skills/                 # Project skills: release, verify-on-device
 ```
 
 ## Architecture Notes
 
-- **No formal state management library** — state is managed via React hooks (`useState`, `useEffect`, `useRef`) and lifted to `App.js`
+- **No formal state management library** — state lives in hooks (`useContent`, `useGameAssistant`, `useConversationLoop`, `useRagIndex`); `App.js` only wires them to shell components
 - **No navigation library** — tab navigation is manual via `PagerView` (Android) and horizontal `ScrollView` (iOS)
 - **Content is fetched from GitHub** — rules and expansion Markdown files are pulled at runtime, cached in AsyncStorage, and parsed into collapsible section trees
-- **AI assistant is cloud-first with on-device fallback** — `useGameAssistant` sends the full rules to cloud Gemini when an API key is configured and "Force Local LLM" is off. On any cloud failure (offline, timeout, rate limit) it falls back to the on-device model with RAG-retrieved chunks. There is no connectivity pre-check, so offline detection relies on the request failing.
+- **AI assistant is cloud-first with on-device fallback** — `useGameAssistant` sends the full rules to cloud Gemini when an API key is configured and "Force Local LLM" is off. On any cloud failure (offline, timeout, rate limit) it falls back to the on-device model with RAG-retrieved chunks. After a network-level failure (no HTTP response or timeout), `geminiService.isCloudLikelyOffline()` makes the assistant skip the cloud for `OFFLINE_BACKOFF_MS` (30s) so offline users aren't stuck waiting on the 15s timeout; any request that gets an HTTP response clears it.
 - **Native voice modules on both platforms** — Android: Kotlin TurboModule (Gemini Nano via ML Kit, `SpeechRecognizer`, `TextToSpeech`). iOS: Swift module (Foundation Models, `SFSpeechRecognizer`, `AVSpeechSynthesizer`). Both are exposed through the same spec, `src/specs/NativeVoiceAssistant.ts`.
 - **TurboModule (New Architecture)** — the native bridge uses React Native's TurboModule system with a TypeScript codegen spec at `src/specs/NativeVoiceAssistant.ts`
 - **Font scaling disabled globally** — `allowFontScaling = false` set in `index.js` for consistent layout
@@ -165,25 +179,32 @@ For exact versions, always read `package.json` (JS deps) and `android/app/build.
 - **APK naming:** `lords-and-lads-rules-<versionName>.apk`
 - **Signing:** Release signing via `android/keystore.properties` (gitignored)
 - **Patches:** `postinstall` runs `patch-package` to apply patches in `patches/`
+- **Git hooks:** `prepare` sets `core.hooksPath=.githooks`; `pre-push` runs `npm run lint` + `jest`
+- **CI (`.github/workflows/ci.yml`)** runs on every push: lint, `jest --coverage`, production JS bundles for both platforms, Android debug build (generates a throwaway debug keystore), iOS simulator build (newest non-beta Xcode on the runner; full log uploaded as an artifact on failure). No secrets are used; `src/buildInfo.js` is generated with empty keys.
+- **Releases:** follow the `release` skill (`.claude/skills/release/SKILL.md`)
+- **Local toolchain:** Android needs JDK 17 + Android SDK (NDK `27.2.12479018`); iOS needs Xcode (selected via `xcode-select`) + CocoaPods. `.env` holds `GEMINI_API_KEY_*` and `ANDROID_CERT_SHA1_*` (see `.env.example`).
 
 ## App Identity
 
 - **Package name (Android):** `com.lux.lnlrules` (see `android/app/build.gradle` → `namespace`)
-- **Bundle ID (iOS):** `LordsandLadsRules` (see `ios/Podfile` → `project`)
+- **Bundle ID (iOS):** `com.lux.lnlrules` (see `PRODUCT_BUNDLE_IDENTIFIER` in `ios/LordsandLadsRules.xcodeproj/project.pbxproj`); Xcode project/scheme name `LordsandLadsRules`
 - **App name:** Lords and Lads Rules
 - **Version:** See `package.json` → `version` and `android/app/build.gradle` → `versionCode` / `versionName`
 
 ## Test Infrastructure
 
-- **Jest** unit tests live in `__tests__/` (`npm test`): prompt building, speech sanitizing, styles, and the `useGameAssistant` hook via React Native Testing Library. Coverage is thin. Nothing covers content parsing, search, or screens yet.
-- **No E2E framework** is installed (no Maestro, no Detox)
-- **No CI** — tests only run locally
+- **Jest** (`npm test`, `npm run test:coverage`) — ~280 tests in `__tests__/`, one file per module: content fetch/cache/parsing, search/highlighting, Gemini client + offline backoff, RAG retrieval/compression, `useContent`, `useGameAssistant` (incl. cloud-first/on-device routing), the extracted App hooks/components, and an `App` wiring smoke test. `jest.setup.js` mocks AsyncStorage and makes `fetch` reject so no test hits the network. Screens (`MoreScreen`, `ToolsScreen`, `ContentScreen`) are not unit-tested yet.
+- **Bugs get a regression test** — fix starts with a failing test (`// Regression test` markers in `__tests__/`).
+- **Maestro** E2E flows in `.maestro/` (launch + tabs, search, offline cache). Run with `maestro test .maestro/` against an installed build; not run in CI yet (needs a device/emulator).
+- **CI** runs lint + tests + bundles + native builds on every push; the pre-push hook runs lint + tests locally.
 
 ## UI Regression Checklist
 
 Run on iOS (and Android where parity is expected) for any UI or layout change. Report pass/fail for each:
 
-- **Background logo:** Is the centered background logo and semi-transparent overlay visible behind content on all tabs (Rules, Expansions, Tools, More)? On Android: confirm no regression.
+- **Background logo:** Is the centered background logo and semi-transparent overlay visible behind content on all tabs (Stump, L&L, Tools, More)? On Android: confirm no regression.
+- **Expansion intros:** On the L&L tab, does each expansion (Jester's Gambit, Malört and Lads) show its intro paragraph above "Required Materials"?
+- **Search:** Does searching highlight matches without breaking links, and does closing search restore full content?
 - **Tools screen layout:** Do Tools tab sections (Nail Calculator, Game Stat Tracker, etc.) use full-width layout — not centered in a narrow strip, squished, or cut off? Compare to More tab section layout. On Android: confirm no regression.
 - **Nail buttons (More screen):** Are all six nail icon images visible on the "Buy me some nails" buttons ($1, $5, $20, $50, $100, $250) on the More screen? On Android: confirm no regression.
 
@@ -192,7 +213,10 @@ Run on iOS (and Android where parity is expected) for any UI or layout change. R
 ## Known Gaps / Tech Debt
 
 - No formal design token system — colors/spacing hardcoded
-- Thin unit test coverage, no E2E tests, no CI
-- App.js is a ~590-line monolith — needs decomposition
+- Screens (`MoreScreen.js` ~2,700 lines, `ToolsScreen.js` ~680) are large and have no unit tests; `MoreScreen` is the next decomposition candidate
+- Maestro flows exist but aren't run in CI
+- Formatting (Prettier) not enforced; several style lint rules are off in `.eslintrc.js`
+- Two `useContent` effects are intentionally trigger-only (documented `eslint-disable` lines)
+- Remaining npm advisories need major upgrades: `markdown-it` 12 (fixed in 14; blocked by `react-native-markdown-display`), `linkify-it` (no fix; autolinking off), `image-size`/`glob`/`minimatch`/`fast-xml-parser` (build tooling only, blocked by RN 0.77 / Metro). Upgrading React Native is the real fix.
 - No navigation library — manual tab switching
 - Font scaling disabled globally — accessibility concern
