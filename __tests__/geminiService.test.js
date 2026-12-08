@@ -319,11 +319,8 @@ describe('getGeminiUsageStats', () => {
     expect(svc.getGeminiUsageStats().lastRateLimitAt).toBe(later.toLocaleString());
   });
 
-  // BUG: callsThisSession is callTimestamps.length, but askGemini prunes
-  // timestamps older than 60s, so it undercounts the session total once any
-  // call is more than a minute old (it can never exceed callsLastMinute + the
-  // calls made since the last prune). src/services/geminiService.js:35-36, 58-62
-  it.skip('callsThisSession counts all calls in the session, not just the last minute', async () => {
+  // Regression test (was a bug).
+  it('callsThisSession counts all calls in the session, not just the last minute', async () => {
     const svc = loadService();
     await svc.askGemini('a');
     await svc.askGemini('b');
@@ -331,5 +328,56 @@ describe('getGeminiUsageStats', () => {
     await svc.askGemini('c');
 
     expect(svc.getGeminiUsageStats().callsThisSession).toBe(3);
+  });
+});
+
+describe('offline backoff', () => {
+  it('is not offline before any request', () => {
+    const svc = loadService();
+    expect(svc.isCloudLikelyOffline()).toBe(false);
+  });
+
+  it('marks cloud offline after a network-level failure, for OFFLINE_BACKOFF_MS', async () => {
+    const svc = loadService();
+    global.fetch.mockRejectedValue(new TypeError('Network request failed'));
+    await expect(svc.askGemini('q')).rejects.toThrow('Network request failed');
+
+    expect(svc.isCloudLikelyOffline()).toBe(true);
+    expect(svc.isCloudLikelyOffline(Date.now() + svc.OFFLINE_BACKOFF_MS - 1)).toBe(true);
+    expect(svc.isCloudLikelyOffline(Date.now() + svc.OFFLINE_BACKOFF_MS)).toBe(false);
+  });
+
+  it('marks cloud offline after a timeout', async () => {
+    const svc = loadService();
+    global.fetch.mockImplementation((_, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    }));
+    const pending = svc.askGemini('q');
+    jest.advanceTimersByTime(15_000);
+    await expect(pending).rejects.toThrow('timed out');
+    expect(svc.isCloudLikelyOffline()).toBe(true);
+  });
+
+  it('does not mark offline for HTTP errors (the network is up)', async () => {
+    const svc = loadService();
+    global.fetch.mockResolvedValue(errorResponse(500));
+    await expect(svc.askGemini('q')).rejects.toThrow('HTTP 500');
+    global.fetch.mockResolvedValue(errorResponse(429));
+    await expect(svc.askGemini('q')).rejects.toThrow('429');
+    expect(svc.isCloudLikelyOffline()).toBe(false);
+  });
+
+  it('clears the offline mark on the next request that gets a response', async () => {
+    const svc = loadService();
+    global.fetch.mockRejectedValueOnce(new TypeError('Network request failed'));
+    await expect(svc.askGemini('q')).rejects.toThrow();
+    expect(svc.isCloudLikelyOffline()).toBe(true);
+
+    await expect(svc.askGemini('q')).resolves.toBe('ok');
+    expect(svc.isCloudLikelyOffline()).toBe(false);
   });
 });

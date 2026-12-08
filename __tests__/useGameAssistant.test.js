@@ -16,6 +16,8 @@ const mockNativeModule = {
   getAvailableVoices: jest.fn(),
   setVoice: jest.fn(),
   setThinkingSoundEnabled: jest.fn(),
+  playThinkingSound: jest.fn(),
+  stopThinkingSound: jest.fn(),
   markSpeechQueueComplete: jest.fn(),
   onSpeechPartialResults: jest.fn(() => ({ remove: jest.fn() })),
   onSpeechFinalResults: jest.fn(() => ({ remove: jest.fn() })),
@@ -48,6 +50,7 @@ jest.mock('../src/services/ragService', () => ({
 jest.mock('../src/services/geminiService', () => ({
   askGemini: jest.fn(() => Promise.resolve('mock gemini response')),
   isGeminiConfigured: jest.fn(() => false),
+  isCloudLikelyOffline: jest.fn(() => false),
   GEMINI_MODEL: 'mock-model',
   getGeminiUsageStats: jest.fn(() => ({})),
 }));
@@ -317,3 +320,90 @@ describe('useGameAssistant', () => {
     expect(result.current.modelStatus).toBe('available');
   });
 });
+
+describe('useGameAssistant — answer routing (cloud first, on-device fallback)', () => {
+  const gemini = require('../src/services/geminiService');
+  const AsyncStorage = require('@react-native-async-storage/async-storage');
+  const RAG_INDEX = { totalChunks: 1, rawRules: 'rules', rawExpansions: '', rawStump: 'stump' };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useFakeTimers();
+    Platform.OS = 'android';
+    mockNativeModule.checkModelStatus.mockResolvedValue('available');
+    mockNativeModule.getAvailableVoices.mockResolvedValue(JSON.stringify({ voices: [], activeVoiceId: '' }));
+    mockNativeModule.startListening.mockResolvedValue('How do I win?');
+    mockNativeModule.askQuestion.mockResolvedValue('On-device answer.');
+    PermissionsAndroid.check = jest.fn().mockResolvedValue(true);
+    gemini.isGeminiConfigured.mockReturnValue(true);
+    gemini.isCloudLikelyOffline.mockReturnValue(false);
+    gemini.askGemini.mockResolvedValue('Cloud answer.');
+    AsyncStorage.getItem.mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  async function ask() {
+    const hook = renderHook(() => useGameAssistant());
+    await act(async () => {
+      await flushTimersAndMicrotasks();
+    });
+    gemini.askGemini.mockClear(); // ignore the mount-time reachability probe
+    await act(async () => {
+      const pending = hook.result.current.askTheRules(RAG_INDEX);
+      await flushTimersAndMicrotasks();
+      await pending;
+    });
+    return hook;
+  }
+
+  const lastAssistantMessage = (result) =>
+    [...result.current.messages].reverse().find((m) => m.role === 'assistant');
+
+  it('answers from cloud Gemini when online and configured', async () => {
+    const { result } = await ask();
+    expect(gemini.askGemini).toHaveBeenCalledWith('mock_gemini_prompt');
+    expect(mockNativeModule.askQuestion).not.toHaveBeenCalled();
+    expect(lastAssistantMessage(result)).toMatchObject({ text: 'Cloud answer.', source: 'cloud' });
+  });
+
+  it('falls back to the on-device model when the cloud call fails', async () => {
+    gemini.askGemini.mockRejectedValue(new Error('Network request failed'));
+    await ask();
+    expect(gemini.askGemini).toHaveBeenCalledTimes(1);
+    expect(mockNativeModule.askQuestion).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips the cloud entirely while recently offline', async () => {
+    gemini.isCloudLikelyOffline.mockReturnValue(true);
+    await ask();
+    expect(gemini.askGemini).not.toHaveBeenCalled();
+    expect(mockNativeModule.askQuestion).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the on-device model when no API key is configured', async () => {
+    gemini.isGeminiConfigured.mockReturnValue(false);
+    await ask();
+    expect(gemini.askGemini).not.toHaveBeenCalled();
+    expect(mockNativeModule.askQuestion).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the on-device model when Force Local LLM is enabled', async () => {
+    AsyncStorage.getItem.mockImplementation((key) =>
+      Promise.resolve(/force/i.test(key) ? 'true' : null),
+    );
+    await ask();
+    expect(gemini.askGemini).not.toHaveBeenCalled();
+    expect(mockNativeModule.askQuestion).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not query any model when no speech was heard', async () => {
+    mockNativeModule.startListening.mockResolvedValue('   ');
+    await ask();
+    expect(gemini.askGemini).not.toHaveBeenCalled();
+    expect(mockNativeModule.askQuestion).not.toHaveBeenCalled();
+  });
+});
+

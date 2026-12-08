@@ -27,7 +27,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import NativeVoiceAssistantOptional from '../specs/NativeVoiceAssistantOptional';
 import { buildGameAssistantPrompt, buildGeminiFullContextPrompt } from '../constants';
 import { retrieveRelevantChunks, filterAndMerge, extractRelevantSentences } from '../services/ragService';
-import { askGemini, isGeminiConfigured, GEMINI_MODEL, getGeminiUsageStats } from '../services/geminiService';
+import { askGemini, isGeminiConfigured, isCloudLikelyOffline, GEMINI_MODEL, getGeminiUsageStats } from '../services/geminiService';
 import { sanitizeTextForSpeech } from '../utils/sanitizeTextForSpeech';
 import { logError, logEvent } from '../services/errorLogger';
 import { logRetrieval, updateLatestRetrieval, logPostProcessing, logFinalChunks, logSentenceExtraction } from '../services/ragLogger';
@@ -469,13 +469,17 @@ export function useGameAssistant() {
         let cloudFailReason = null;
         const forceLocal = (await AsyncStorage.getItem(FORCE_LOCAL_LLM_KEY)) === 'true';
 
+        const likelyOffline = isCloudLikelyOffline();
         if (forceLocal) {
           cloudFailReason = 'Force Local LLM enabled';
         } else if (!isGeminiConfigured()) {
           cloudFailReason = 'API key not configured';
+        } else if (likelyOffline) {
+          cloudFailReason = 'Offline (recent network failure) — using on-device model';
+          logEvent('Voice', cloudFailReason);
         }
 
-        if (!forceLocal && isGeminiConfigured()) {
+        if (!forceLocal && isGeminiConfigured() && !likelyOffline) {
           try {
             const rawRules = ragIndex?.rawRules || '';
             const rawExpansions = ragIndex?.rawExpansions || '';

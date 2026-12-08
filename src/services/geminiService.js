@@ -14,8 +14,25 @@ export const GEMINI_MODEL = 'gemini-2.5-flash';
 const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 const REQUEST_TIMEOUT_MS = 15_000;
 
+/**
+ * After a network-level failure (no HTTP response, or timeout), skip cloud calls for
+ * this long and go straight to the on-device model, so offline users don't wait for
+ * the full request timeout on every question.
+ */
+export const OFFLINE_BACKOFF_MS = 30_000;
+
 const callTimestamps = [];
+let sessionCallCount = 0;
 let lastRateLimitTs = null;
+let lastNetworkFailureTs = null;
+
+/**
+ * @returns {boolean} True if a cloud request recently failed at the network level.
+ * Cleared by the next request that gets any HTTP response.
+ */
+export function isCloudLikelyOffline(now = Date.now()) {
+  return lastNetworkFailureTs !== null && now - lastNetworkFailureTs < OFFLINE_BACKOFF_MS;
+}
 
 /**
  * @returns {boolean} Whether a Gemini API key is configured.
@@ -33,7 +50,7 @@ export function getGeminiUsageStats() {
   const now = Date.now();
   const oneMinAgo = now - 60_000;
   return {
-    callsThisSession: callTimestamps.length,
+    callsThisSession: sessionCallCount,
     callsLastMinute: callTimestamps.filter(ts => ts > oneMinAgo).length,
     lastRateLimitAt: lastRateLimitTs ? new Date(lastRateLimitTs).toLocaleString() : null,
   };
@@ -54,6 +71,7 @@ export async function askGemini(prompt) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
+  sessionCallCount += 1;
   callTimestamps.push(Date.now());
   // Prune entries older than 60s — that's all getGeminiUsageStats() uses.
   const oneMinAgo = Date.now() - 60_000;
@@ -61,6 +79,7 @@ export async function askGemini(prompt) {
     callTimestamps.shift();
   }
 
+  let gotResponse = false;
   try {
     const response = await fetch(GEMINI_ENDPOINT, {
       method: 'POST',
@@ -88,6 +107,9 @@ export async function askGemini(prompt) {
       }),
     });
 
+    gotResponse = true;
+    lastNetworkFailureTs = null;
+
     if (response.status === 429) {
       lastRateLimitTs = Date.now();
       throw new Error('Rate limit exceeded (429)');
@@ -106,6 +128,9 @@ export async function askGemini(prompt) {
 
     return text;
   } catch (err) {
+    if (!gotResponse) {
+      lastNetworkFailureTs = Date.now();
+    }
     if (err.name === 'AbortError') {
       throw new Error(`Gemini request timed out (${REQUEST_TIMEOUT_MS}ms)`);
     }
