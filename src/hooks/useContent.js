@@ -210,7 +210,8 @@ export function useContent(styles, markdownStyles) {
     return true;
   };
 
-  const fetchExpansions = async () => {
+  // Only uses state setters and module functions, so it's stable across renders.
+  const fetchExpansions = useCallback(async () => {
     const result = await fetchExpansionsFromService();
     if (!result.success || result.sections == null) {
       if (result.rateLimited) setExpansionsRateLimited(true);
@@ -223,7 +224,7 @@ export function useContent(styles, markdownStyles) {
     const expandExpansions = await AsyncStorage.getItem(EXPAND_SETTINGS_KEYS.EXPANSIONS);
     setExpansionSections(applyExpandPreference(result.sections, expandExpansions === 'true'));
     return true;
-  };
+  }, []);
 
   /** Refetch all content (e.g. from empty-state Retry or manual Refresh).
    *  Returns true if at least one fetch succeeded, false if all failed. */
@@ -256,6 +257,9 @@ export function useContent(styles, markdownStyles) {
       setExpansionSections(applyExpandPreference(JSON.parse(JSON.stringify(originalExpansionSections)), expand === 'true'));
     };
     apply();
+    // Intentionally keyed to the expansions first loading/reloading only — re-running on
+    // every search change would reset the user's manual expand/collapse state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [originalExpansionSections.length]);
 
   useEffect(() => {
@@ -286,6 +290,9 @@ export function useContent(styles, markdownStyles) {
       }
     };
     apply();
+    // Intentionally keyed to searchQuery only: this restores content on the transition
+    // from an active search (>= 2 chars) to a cleared one, tracked via prevSearchQueryLen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchQuery]);
 
   useEffect(() => {
@@ -301,7 +308,7 @@ export function useContent(styles, markdownStyles) {
         }
       }
     }
-  }, [activeTab, searchQuery]);
+  }, [activeTab, searchQuery, originalSections, originalExpansionSections, originalStumpSections]);
 
   // Only backfill originalExpansionSections when still empty (e.g. after first load).
   // Do not overwrite with expansionSections when they differ, or we'd replace the full
@@ -324,7 +331,7 @@ export function useContent(styles, markdownStyles) {
         fetchExpansions();
       }
     }
-  }, [activeTab, expansionSections.length, originalExpansionSections.length, searchQuery]);
+  }, [activeTab, expansionSections.length, originalExpansionSections, searchQuery, fetchExpansions]);
 
   useEffect(() => {
     const init = async () => {
@@ -351,7 +358,7 @@ export function useContent(styles, markdownStyles) {
       setLoading(false);
     };
     init();
-  }, []);
+  }, [fetchExpansions]); // fetchExpansions is stable, so this still runs once on mount
 
   const collapseAllAndExpandSection = useCallback((sectionTitle) => {
     if (!sectionTitle || !sections?.length) return;
@@ -417,9 +424,9 @@ export function useContent(styles, markdownStyles) {
   }, [sections, activeTab, rulesScrollViewRef, stumpScrollViewRef]);
 
   // State setters from useState are stable references — empty deps is correct.
-  const toggleSection = useCallback(makeToggle(setSections), []);
-  const toggleExpansionSection = useCallback(makeToggle(setExpansionSections), []);
-  const toggleStumpSection = useCallback(makeToggle(setStumpSections), []);
+  const toggleSection = useMemo(() => makeToggle(setSections), []);
+  const toggleExpansionSection = useMemo(() => makeToggle(setExpansionSections), []);
+  const toggleStumpSection = useMemo(() => makeToggle(setStumpSections), []);
 
   const handleSearchQueryChange = useCallback((newQuery) => {
     setSearchQuery(newQuery);

@@ -9,7 +9,6 @@ module.exports = {
     'dot-notation': 'off',
     // New JSX transform: React import not required.
     'react/react-in-jsx-scope': 'off',
-    // TODO: fix remaining hook dependency warnings and restore to 'error'.
-    'react-hooks/exhaustive-deps': 'warn',
+    'react-hooks/exhaustive-deps': 'error',
   },
 };
