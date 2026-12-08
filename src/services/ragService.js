@@ -529,15 +529,25 @@ export function extractRelevantSentences(chunks, query) {
       content = content.slice(CROSS_REF_BRIDGE.length);
     }
 
-    const paragraphs = content.split('\n\n');
     const processed = [];
     const allSentences = [];
 
-    for (const rawPara of paragraphs) {
-      const para = rawPara.trim();
-      if (!para) continue;
+    // A heading line can be glued to its first body paragraph (buildIndex emits
+    // "<heading>\n<body>"), so split heading lines off before compressing.
+    const paragraphs = [];
+    for (const rawPara of content.split('\n\n')) {
+      let para = rawPara.trim();
+      while (para.startsWith('#')) {
+        const newline = para.indexOf('\n');
+        const heading = newline === -1 ? para : para.slice(0, newline);
+        paragraphs.push({ isHeading: true, text: heading.trim() });
+        para = newline === -1 ? '' : para.slice(newline + 1).trim();
+      }
+      if (para) paragraphs.push({ isHeading: false, text: para });
+    }
 
-      if (para.startsWith('#')) {
+    for (const { isHeading, text: para } of paragraphs) {
+      if (isHeading) {
         processed.push({ isHeading: true, text: para });
         allSentences.push({ text: para, score: Infinity, kept: true });
         continue;

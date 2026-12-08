@@ -2,6 +2,11 @@
  * Search and text utilities: query normalization, match highlighting, HTML entity decoding.
  */
 
+/** Inline code, `](destination)`, and `**bold**` spans that search highlighting must not touch. */
+const PROTECTED_MARKDOWN = /`[^`\n]*`|\]\([^)\n]*\)|\*\*[^*\n]+\*\*/g;
+
+const HTML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#039': "'" };
+
 /**
  * Normalize search query: trim and coerce to string so no caller can pass
  * leading/trailing space and break matching or produce invalid markdown.
@@ -24,11 +29,20 @@ export function highlightMatches(text, query) {
 
   const escapedForRegex = normalizedQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const regex = new RegExp(escapedForRegex, 'gi');
+  const highlight = (segment) =>
+    segment.replace(regex, (match) => '**' + String(match).trim() + '**');
 
-  return text.replace(regex, (match) => {
-    const safeMatch = typeof match === 'string' ? match : String(match);
-    return '**' + safeMatch.trim() + '**';
-  });
+  // Leave inline code, link/image destinations, and existing bold untouched:
+  // inserting ** there breaks URLs, shows literal asterisks, or yields ****.
+  let result = '';
+  let lastIndex = 0;
+  PROTECTED_MARKDOWN.lastIndex = 0;
+  let m;
+  while ((m = PROTECTED_MARKDOWN.exec(text)) !== null) {
+    result += highlight(text.slice(lastIndex, m.index)) + m[0];
+    lastIndex = m.index + m[0].length;
+  }
+  return result + highlight(text.slice(lastIndex));
 }
 
 /**
@@ -36,10 +50,6 @@ export function highlightMatches(text, query) {
  */
 export function decodeHtmlEntities(text) {
   if (!text) return text;
-  return text
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#039;/g, "'");
+  // Single pass so an escaped entity like "&amp;lt;" decodes once, to "&lt;".
+  return text.replace(/&(amp|lt|gt|quot|#039);/g, (_, name) => HTML_ENTITIES[name]);
 }

@@ -72,15 +72,8 @@ describe('highlightMatches', () => {
     expect(highlightMatches('Flip\nthen flip again', 'flip')).toBe('**Flip**\nthen **flip** again');
   });
 
-  // BUG: highlightMatches is not markdown-aware. It is applied to raw section
-  // markdown (HighlightedMarkdown.js), so a query that matches inside a link
-  // destination rewrites the URL, e.g. `(https://example.com/rules)` becomes
-  // `(https://example.com/**rules**)` and the link breaks. Same class of issue:
-  // matches inside inline code render literal asterisks, and matches inside
-  // existing **bold** produce `****`. In-app ToC anchors survive only because
-  // findSectionPath strips non-alphanumerics; external links do not.
-  // src/utils/searchUtils.js:28-31
-  it.skip('does not alter markdown link destinations', () => {
+  // Regression test (was a bug).
+  it('does not alter markdown link destinations', () => {
     const text = 'See the [full rules](https://example.com/rules) for details.';
     expect(highlightMatches(text, 'rules')).toBe(
       'See the [full **rules**](https://example.com/rules) for details.',
@@ -110,11 +103,8 @@ describe('decodeHtmlEntities', () => {
     expect(decodeHtmlEntities(undefined)).toBeUndefined();
   });
 
-  // BUG: &amp; is decoded first, so an escaped entity is decoded twice.
-  // "&amp;lt;" should become the literal text "&lt;" but becomes "<".
-  // Low impact today (only section titles go through it).
-  // src/utils/searchUtils.js:41-42
-  it.skip('decodes each entity exactly once (no double-decoding)', () => {
+  // Regression test (was a bug).
+  it('decodes each entity exactly once (no double-decoding)', () => {
     expect(decodeHtmlEntities('&amp;lt;')).toBe('&lt;');
   });
 });

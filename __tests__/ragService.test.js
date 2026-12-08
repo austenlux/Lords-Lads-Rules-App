@@ -434,13 +434,8 @@ describe('extractRelevantSentences', () => {
     expect(log[0].sentences[0]).toEqual({ text: '## Flip', score: '∞', kept: true });
   });
 
-  // BUG: chunks produced by buildIndex are "<heading>\n<body>" (single newline),
-  // but extractRelevantSentences splits paragraphs on "\n\n" and keeps any
-  // paragraph starting with "#" verbatim as a heading. So the first body
-  // paragraph of every real chunk is glued to its heading and never
-  // compressed; single-paragraph sections pass through unchanged.
-  // src/services/ragService.js:95 (chunk content) vs 532-543 (paragraph split)
-  it.skip('compresses the first paragraph of chunks produced by buildIndex', () => {
+  // Regression test (was a bug).
+  it('compresses the first paragraph of chunks produced by buildIndex', () => {
     const index = buildIndex('# T\n## IV.A - Flip\nFlip the coin. Drink a beer. Hammer the nail.', '');
     const retrieved = retrieveRelevantChunks(index, 'hammer');
     const { chunks } = extractRelevantSentences(retrieved, 'hammer');
