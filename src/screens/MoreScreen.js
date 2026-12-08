@@ -339,7 +339,7 @@ export default function MoreScreen({
     if (!animations['buildInfo'])      animations['buildInfo']      = { rotation: new Animated.Value(0) };
     if (!animations['errorLog'])      animations['errorLog']      = { rotation: new Animated.Value(0) };
     if (!animations['ragLog'])        animations['ragLog']        = { rotation: new Animated.Value(0) };
-  }, []);
+  }, [animations]);
 
   useEffect(() => {
     const load = async () => {
@@ -438,7 +438,7 @@ export default function MoreScreen({
       });
       return next;
     });
-  }, [availableVoices]);
+  }, [availableVoices, debugVoiceAnims, voiceLocaleAnims]);
 
   // ── Animation helpers ────────────────────────────────────────────────────
   // Single helper so all collapse/expand calls are consistent.
@@ -921,7 +921,7 @@ export default function MoreScreen({
       }
     };
     loadReleaseNotes();
-  }, []);
+  }, [animations]);
 
   const toggleVersionExpansion = (version) => {
 

@@ -607,7 +607,7 @@ export function useGameAssistant() {
 
             const isUnsafe = /unsafe/i.test(localMsg);
             const userFacingError = isUnsafe
-              ? "Sorry, the AI safety filter blocked this question. Try rephrasing it, or try again later when cloud AI is available."
+              ? 'Sorry, the AI safety filter blocked this question. Try rephrasing it, or try again later when cloud AI is available.'
               : `Sorry, I couldn't answer that question. (${localMsg})`;
 
             updateLatestRetrieval({
