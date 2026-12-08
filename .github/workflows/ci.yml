@@ -65,7 +65,8 @@ jobs:
           cache: npm
       - name: Select newest Xcode
         run: |
-          XCODE="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          ls -d /Applications/Xcode_*.app
+          XCODE="$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)"
           echo "Using $XCODE"
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
@@ -78,7 +79,16 @@ jobs:
       - run: cd ios && pod install
       - name: Build for simulator
         run: |
-          set -o pipefail
+          set +e
           xcodebuild -workspace ios/LordsandLadsRules.xcworkspace -scheme LordsandLadsRules \
             -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            CODE_SIGNING_ALLOWED=NO build | tail -50
+            CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          status=$?
+          grep -E 'error:|\*\* BUILD' "$RUNNER_TEMP/xcodebuild.log" | sort -u | head -100
+          exit $status
+      - name: Upload xcodebuild log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
