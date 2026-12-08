@@ -19,7 +19,6 @@ import {
   Animated,
   Pressable,
   StyleSheet,
-  View,
 } from 'react-native';
 import MicIcon   from '../../assets/icons/mic.svg';
 import { BadgeErrorIcon } from './BadgeIcons';

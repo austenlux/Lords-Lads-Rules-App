@@ -212,7 +212,7 @@ export default function VoiceAssistantModal({ messages, isOpen, fabBottom = 96 }
 
     const raf = requestAnimationFrame(scrollToBottom);
     return () => cancelAnimationFrame(raf);
-  }, [isOpen, messages]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isOpen, messages]);
 
   // Panel bottom anchored just above the FAB.
   // maxHeight caps growth so it never overflows above the status bar.

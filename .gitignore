@@ -104,3 +104,7 @@ android/app/src/main/assets/audio/thinking_sounds/
 
 # Stray output from manual `react-native bundle` runs with a mis-set --bundle-output/--assets-dest
 ios/ios/
+
+# Claude Code agent worktrees
+.claude/worktrees/
+coverage/

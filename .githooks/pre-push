@@ -1,0 +1,5 @@
+#!/bin/sh
+# Blocks pushes when lint or unit tests fail. Enabled by `npm install` (prepare script).
+echo "pre-push: lint + tests"
+npm run --silent lint || { echo "pre-push: lint failed"; exit 1; }
+npx jest --silent || { echo "pre-push: tests failed"; exit 1; }

@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  js:
+    name: Lint, test, bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Generate build info (no secrets)
+        run: npm run sync:build-info:debug
+      - run: npm run lint
+      - run: npx jest --ci --coverage
+      - name: Bundle JS (catches broken imports)
+        run: |
+          npx react-native bundle --platform android --dev false --entry-file index.js \
+            --bundle-output "$RUNNER_TEMP/android.bundle" --assets-dest "$RUNNER_TEMP/android-assets"
+          npx react-native bundle --platform ios --dev false --entry-file index.js \
+            --bundle-output "$RUNNER_TEMP/ios.bundle" --assets-dest "$RUNNER_TEMP/ios-assets"
+
+  android:
+    name: Android debug build
+    needs: js
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - run: npm ci
+      - name: Create debug keystore (gitignored locally)
+        run: |
+          keytool -genkeypair -v -keystore android/app/debug.keystore -storepass android \
+            -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+      - run: npm run build:android:debug
+
+  ios:
+    name: iOS simulator build
+    needs: js
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Select newest Xcode
+        run: |
+          XCODE="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+      - run: npm ci
+      - run: npm run sync:build-info:debug
+      - uses: actions/cache@v4
+        with:
+          path: ios/Pods
+          key: pods-${{ runner.os }}-${{ hashFiles('ios/Podfile.lock') }}
+      - run: cd ios && pod install
+      - name: Build for simulator
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/LordsandLadsRules.xcworkspace -scheme LordsandLadsRules \
+            -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build | tail -50

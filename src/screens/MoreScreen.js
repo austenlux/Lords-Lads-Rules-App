@@ -54,7 +54,7 @@ const SETTINGS_KEYS = {
 import { getVenmoPayUrl } from '../constants';
 import { TIP_JAR_THEMES } from '../tipJar/themes';
 import { useTheme, COLOR_GROUPS, FONT_PAIRINGS } from '../context/ThemeContext';
-import CollapsibleSection, { DEFAULT_SECTION_EXPANDED } from '../components/CollapsibleSection';
+import CollapsibleSection from '../components/CollapsibleSection';
 import SyncedIcon from '../../assets/icons/synced.svg';
 import VenmoIcon from '../../assets/icons/venmo.svg';
 import ChangelogIcon from '../../assets/icons/changelog.svg';
@@ -63,7 +63,6 @@ import InfoIcon from '../../assets/icons/info.svg';
 import RulesIcon from '../../assets/icons/rules.svg';
 import ExpansionsIcon from '../../assets/icons/expansions.svg';
 import DebugIcon from '../../assets/icons/debug.svg';
-import MicIcon from '../../assets/icons/mic.svg';
 import DeviceIcon from '../../assets/icons/device.svg';
 import FlagIcon from '../../assets/icons/flag.svg';
 import GithubIcon from '../../assets/icons/github.svg';
@@ -76,7 +75,6 @@ import SplatIcon from '../../assets/icons/splat.svg';
 import FontIcon from '../../assets/icons/font.svg';
 import SpeakerIcon from '../../assets/icons/speaker.svg';
 import AnvilIcon from '../../assets/icons/anvil.svg';
-import TreeIcon from '../../assets/icons/tree.svg';
 import LogIcon from '../../assets/icons/log.svg';
 import MountainIcon from '../../assets/icons/mountain.svg';
 import SkyIcon from '../../assets/icons/sky.svg';
@@ -280,7 +278,7 @@ export default function MoreScreen({
     : (TIP_JAR_THEMES.find(t => t.id === tipJarThemeOverride) ?? randomTipJarTheme);
   const [forceLocalLlm, setForceLocalLlm] = useState(false);
   const [forceContentFetchFailure, setForceContentFetchFailure] = useState(false);
-  const { themeId: selectedTheme, accent, selectTheme, fontId: selectedFont, selectFont, titleFont, bodyFont, titleFontStyle, bodyFontStyle } = useTheme();
+  const { themeId: selectedTheme, accent, selectTheme, fontId: selectedFont, selectFont, titleFontStyle, bodyFontStyle } = useTheme();
   const [themeExpanded, setThemeExpanded] = useState(false);
   const [themeColorExpanded, setThemeColorExpanded] = useState(false);
   const [colorGroupExpanded, setColorGroupExpanded] = useState({});
@@ -829,11 +827,6 @@ export default function MoreScreen({
       ]).start();
     }
   };
-
-  /** Max height for expanded section so content can wrap; avoids static height cut-off. */
-  const EXPANDED_MAX_HEIGHT = 3000;
-  /** Max height for the past-releases container so nested content can grow. */
-  const PAST_RELEASES_MAX_HEIGHT = 8000;
 
   const parseReleaseNotes = (content) => {
     const versions = [];

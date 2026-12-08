@@ -26,7 +26,7 @@ const RE_FIG       = /\bfig\./gi;
 const RE_WITHOUT   = /\bw\/o\b/gi;
 const RE_WITH      = /\bw\//gi;
 
-const RE_LIST_PREFIX = /^[*\-]\s+/gm;
+const RE_LIST_PREFIX = /^[*-]\s+/gm;
 const RE_MD_SYMBOLS  = /[*_`#~]/g;
 const RE_EMOJI       = /\p{Emoji_Presentation}|\p{Extended_Pictographic}/gu;
 const RE_WHITESPACE  = /[ \t]{2,}/g;

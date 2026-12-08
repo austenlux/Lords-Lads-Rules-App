@@ -12,7 +12,6 @@ import CalculatorIcon from '../../assets/icons/calculator.svg';
 import PlayersIcon from '../../assets/icons/players.svg';
 import NailsIcon from '../../assets/icons/about.svg';
 import UprisingIcon from '../../assets/icons/uprising.svg';
-import StatsIcon from '../../assets/icons/stats.svg';
 import NailIcon from '../../assets/icons/nail.svg';
 import MinusIcon from '../../assets/icons/minus.svg';
 import PlusIcon from '../../assets/icons/plus.svg';
@@ -31,9 +30,6 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 const GOLDEN_NAIL_ROW_HEIGHT = 72;
 const SECTION_KEYS = { NAIL_CALC: 'nailCalc', GAME_STAT_TRACKER: 'gameStatTracker' };
 const GOLDEN_NAILS_PLAYERS_KEY = '@lnl_golden_nails_players';
-
-/** Icon color matching About tab Info icon (info.svg stroke). */
-const INFO_BLUE = '#5C7CFA';
 
 /** Zero-width space: keeps one "character" in the field so the cursor shows when empty. */
 const ZWSP = '\u200B';
