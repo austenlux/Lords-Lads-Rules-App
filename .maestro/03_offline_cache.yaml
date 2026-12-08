@@ -1,0 +1,19 @@
+appId: com.lux.lnlrules
+name: Rules load from cache when offline
+# Run after the app has synced at least once online.
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Stump"
+    timeout: 15000
+- setAirplaneMode: enabled
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "search-open"
+    timeout: 20000
+- tapOn:
+    id: "tab-lordsandlads"
+- assertNotVisible: "Try Again"
+- setAirplaneMode: disabled

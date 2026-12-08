@@ -1,0 +1,18 @@
+appId: com.lux.lnlrules
+name: Search the rules
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "search-open"
+    timeout: 20000
+- tapOn:
+    id: "search-open"
+- assertVisible:
+    id: "search-input"
+- inputText: "nail"
+- hideKeyboard
+- tapOn:
+    id: "search-close"
+- assertVisible:
+    id: "search-open"

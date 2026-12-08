@@ -1,0 +1,23 @@
+appId: com.lux.lnlrules
+name: Launch and visit every tab
+---
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Stump"
+    timeout: 15000
+- assertVisible: "L&L"
+- assertVisible: "Tools"
+- assertVisible: "More"
+- tapOn:
+    id: "tab-lordsandlads"
+- assertVisible:
+    id: "tab-lordsandlads"
+    selected: true
+- tapOn:
+    id: "tab-tools"
+- assertVisible: "Nail Calculator"
+- tapOn:
+    id: "tab-more"
+- tapOn:
+    id: "tab-stump"

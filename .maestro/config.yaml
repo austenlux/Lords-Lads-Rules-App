@@ -1,0 +1,5 @@
+# Maestro E2E flows. Run against an installed build: `maestro test .maestro/`
+flows:
+  - "*.yaml"
+excludeFlows:
+  - config.yaml
