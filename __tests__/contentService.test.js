@@ -188,11 +188,8 @@ describe('parseMarkdownSections', () => {
     expect(sections[1].subsections[0].subsections[0].content).toBe('x');
   });
 
-  // BUG: an h3 directly under an h1 (no h2 in between) is never attached to
-  // the tree, so the heading and its body silently disappear. The "### "
-  // branch only pushes when currentSubsection exists, and "# " resets it.
-  // src/services/contentService.js:230-243
-  it.skip('keeps an h3 that appears directly under an h1', () => {
+  // Regression test (was a bug).
+  it('keeps an h3 that appears directly under an h1', () => {
     const sections = parseMarkdownSections('# T\n# A\nA body\n### A.x\nDeep body\n# B');
     expect(JSON.stringify(sections)).toContain('Deep body');
   });
@@ -278,31 +275,22 @@ describe('buildExpansionSections', () => {
     expect(sections).toHaveLength(1);
   });
 
-  // BUG: In buildExpansionSections an h1's body text is only saved at end of
-  // file, and only when no h2 is open. Text between "# Title" and its first
-  // "## " is discarded (the "## " branch resets currentContent without saving
-  // it), and so is the body of any h1 that is followed by another "# " (the
-  // "# " branch pushes the previous section without assigning content).
-  // parseMarkdownSections keeps this text. src/services/contentService.js:95-126
-  it.skip('keeps intro text between an expansion h1 and its first h2', () => {
+  // Regression test (was a bug).
+  it('keeps intro text between an expansion h1 and its first h2', () => {
     const md = '# Alpha\nAlpha intro\n## Setup\nSetup text';
     const { sections } = buildExpansionSections([MAIN, md]);
     expect(sections[1].content).toBe('Alpha intro');
   });
 
-  // BUG: same root cause as above (src/services/contentService.js:95-111).
-  it.skip('keeps the body of an h1 that is followed by another h1 in the same file', () => {
+  // Regression test (was a bug).
+  it('keeps the body of an h1 that is followed by another h1 in the same file', () => {
     const md = '# Alpha\nAlpha body\n# Alpha Two\nTwo body';
     const { sections } = buildExpansionSections([MAIN, md]);
     expect(sections[1].content).toBe('Alpha body');
   });
 
-  // BUG: h3 bodies in expansions are assigned to the parent h2 instead of the
-  // h3. The "### " branch pushes the h3 with content '' and never updates it;
-  // the next "## " (or end of file) calls finalizeContent() for the h2, which
-  // overwrites the h2's own text with the h3's body.
-  // src/services/contentService.js:126-137, 113-115, 144-146
-  it.skip('assigns h3 body text to the h3, not its parent h2', () => {
+  // Regression test (was a bug).
+  it('assigns h3 body text to the h3, not its parent h2', () => {
     const md = '# Alpha\n## Setup\nSetup text\n### Detail\nDetail text\n## Scoring\nScoring text';
     const { sections } = buildExpansionSections([MAIN, md]);
     const setup = sections[1].subsections[0];
@@ -420,10 +408,8 @@ describe.each([
     expect(getEventLog()[0]).toMatchObject({ type: 'error', message: 'Request timed out' });
   });
 
-  // BUG (low severity): fetchWithTimeout races fetch against a setTimeout that
-  // is never cleared, so every successful request leaves a 20s timer pending
-  // (one per README on each launch/refresh). src/services/contentService.js:52-57
-  it.skip('does not leave the timeout timer pending after a successful fetch', async () => {
+  // Regression test (was a bug).
+  it('does not leave the timeout timer pending after a successful fetch', async () => {
     routeFetch({ [url]: textResponse(RULES_MD) });
     await fetchFn();
     expect(jest.getTimerCount()).toBe(0);

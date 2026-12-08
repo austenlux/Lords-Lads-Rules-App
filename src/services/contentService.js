@@ -49,12 +49,62 @@ async function fetchWithTimeout(url, opts = {}, timeout = FETCH_TIMEOUT_MS) {
   if (_forceContentFetchFailure) {
     throw new Error('Force Content Fetch Failure enabled');
   }
-  return Promise.race([
-    fetch(url, opts),
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Request timed out')), timeout)
-    ),
-  ]);
+  let timer;
+  try {
+    return await Promise.race([
+      fetch(url, opts),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Request timed out')), timeout);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Parse one expansion README into level-1 sections (h1 → h2 → h3). Text is attached
+ * to the nearest preceding heading, so intro text under an h1 is kept. An h3 with no
+ * parent h2 stays in the body as a markdown heading rather than being dropped.
+ */
+function parseExpansionReadme(text) {
+  const result = [];
+  let main = null;
+  let sub = null;
+  let subsub = null;
+  let buffer = [];
+
+  const flush = () => {
+    const content = buffer.join('\n').trim();
+    buffer = [];
+    if (subsub) subsub.content = content;
+    else if (sub) sub.content = content;
+    else if (main) main.content = content;
+  };
+
+  text.split('\n').forEach((line) => {
+    if (line.startsWith('# ')) {
+      flush();
+      main = { title: line.replace('# ', ''), content: '', level: 1, isExpanded: false, subsections: [] };
+      result.push(main);
+      sub = null;
+      subsub = null;
+    } else if (line.startsWith('## ')) {
+      flush();
+      sub = { title: line.replace('## ', ''), content: '', level: 2, isExpanded: false, subsections: [] };
+      subsub = null;
+      if (main) main.subsections.push(sub);
+    } else if (line.startsWith('### ') && sub) {
+      flush();
+      subsub = { title: line.replace('### ', ''), content: '', level: 3, isExpanded: false };
+      sub.subsections.push(subsub);
+    } else {
+      buffer.push(line);
+    }
+  });
+  flush();
+
+  return result;
 }
 
 /**
@@ -83,79 +133,7 @@ export function buildExpansionSections(allExpansionTexts) {
 
   expansionReadmes
     .filter((text) => text !== null)
-    .forEach((text) => {
-      const lines = text.split('\n');
-      let currentMainSection = null;
-      let currentSubSection = null;
-      let currentContent = [];
-
-      const finalizeContent = () => currentContent.join('\n').trim();
-
-      lines.forEach((line, index) => {
-        if (line.startsWith('# ')) {
-          if (currentMainSection) {
-            if (currentSubSection) {
-              currentSubSection.content = finalizeContent();
-              currentMainSection.subsections.push(currentSubSection);
-              currentSubSection = null;
-            }
-            sections.push(currentMainSection);
-          }
-          currentMainSection = {
-            title: line.replace('# ', ''),
-            content: '',
-            level: 1,
-            isExpanded: false,
-            subsections: [],
-          };
-          currentContent = [];
-        } else if (line.startsWith('## ')) {
-          if (currentSubSection) {
-            currentSubSection.content = finalizeContent();
-            if (currentMainSection) {
-              currentMainSection.subsections.push(currentSubSection);
-            }
-          }
-          currentSubSection = {
-            title: line.replace('## ', ''),
-            content: '',
-            level: 2,
-            isExpanded: false,
-            subsections: [],
-          };
-          currentContent = [];
-        } else if (line.startsWith('### ')) {
-          if (currentContent.length > 0 && currentSubSection) {
-            currentSubSection.content = finalizeContent();
-          }
-          if (currentSubSection) {
-            currentSubSection.subsections.push({
-              title: line.replace('### ', ''),
-              content: '',
-              level: 3,
-              isExpanded: false,
-            });
-          }
-          currentContent = [];
-        } else {
-          currentContent.push(line);
-        }
-
-        if (index === lines.length - 1) {
-          if (currentSubSection) {
-            currentSubSection.content = finalizeContent();
-            if (currentMainSection) {
-              currentMainSection.subsections.push(currentSubSection);
-            }
-          } else if (currentMainSection) {
-            currentMainSection.content = finalizeContent();
-          }
-          if (currentMainSection) {
-            sections.push(currentMainSection);
-          }
-        }
-      });
-    });
+    .forEach((text) => sections.push(...parseExpansionReadme(text)));
 
   return { mainContent, sections };
 }
@@ -227,9 +205,9 @@ export function parseMarkdownSections(text) {
       if (currentSection?.subsections) {
         currentSection.subsections.push(currentSubsection);
       }
-    } else if (line.startsWith('### ')) {
+    } else if (line.startsWith('### ') && currentSubsection) {
       assignContent();
-      if (currentSubsection && !currentSubsection.subsections) {
+      if (!currentSubsection.subsections) {
         currentSubsection.subsections = [];
       }
       currentSubsubsection = {
@@ -238,9 +216,7 @@ export function parseMarkdownSections(text) {
         isExpanded: false,
         content: '',
       };
-      if (currentSubsection?.subsections) {
-        currentSubsection.subsections.push(currentSubsubsection);
-      }
+      currentSubsection.subsections.push(currentSubsubsection);
     } else {
       currentContent.push(line);
     }
